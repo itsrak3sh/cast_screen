@@ -1,0 +1,504 @@
+'use client';
+
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { Room, RoomEvent, RemoteTrack, Track } from 'livekit-client';
+import { getCastToken } from '@/services/tokenService';
+import { useWakeLock } from '@/hooks/useWakeLock';
+import { TvOverlay } from '@/components/TvOverlay';
+import {
+  ArrowLeft,
+  Loader2,
+  Zap,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw
+} from 'lucide-react';
+
+export default function ViewerTheater() {
+  const params = useParams();
+  const router = useRouter();
+  const roomCode = (params?.roomCode as string) || '';
+
+  useWakeLock();
+  const [hasStarted, setHasStarted] = useState(false);
+  const [status, setStatus] = useState<'connecting' | 'connected' | 'waiting'>('connecting');
+  const [isAudioMuted, setIsAudioMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
+  const [hasAudioTrack, setHasAudioTrack] = useState(false);
+
+  // 🔍 Pan & Zoom State
+  const [scale, setScale] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const roomRef = useRef<Room | null>(null);
+  const audioElementsRef = useRef<HTMLAudioElement[]>([]);
+
+  // Gesture tracking refs
+  const touchStartRef = useRef<{ x: number; y: number; panX: number; panY: number; time: number }>({
+    x: 0,
+    y: 0,
+    panX: 0,
+    panY: 0,
+    time: 0,
+  });
+  const initialPinchDistRef = useRef<number | null>(null);
+  const initialScaleRef = useRef<number>(1);
+  const lastTapTimeRef = useRef<number>(0);
+
+  // 🔊 Attach remote audio tracks reliably
+  const attachAudioTrack = useCallback((track: RemoteTrack) => {
+    setHasAudioTrack(true);
+
+    const existing = audioElementsRef.current.find(
+      (el) => (el as any)._trackSid === track.sid
+    );
+    if (existing) return;
+
+    try {
+      const audioEl = track.attach() as HTMLAudioElement;
+      (audioEl as any)._trackSid = track.sid;
+      audioEl.autoplay = true;
+      audioEl.muted = isAudioMuted;
+      audioEl.setAttribute('playsinline', 'true');
+      document.body.appendChild(audioEl);
+      audioElementsRef.current.push(audioEl);
+
+      const playPromise = audioEl.play();
+      if (playPromise !== undefined) {
+        playPromise.catch((err) => {
+          console.warn('Autoplay blocked by mobile browser policy:', err);
+          setNeedsAudioUnlock(true);
+        });
+      }
+    } catch (err) {
+      console.warn('Failed to attach audio track:', err);
+    }
+  }, [isAudioMuted]);
+
+  useEffect(() => {
+    let isSubscribed = true;
+
+    async function joinRoom() {
+      try {
+        setStatus('connecting');
+        const tokenData = await getCastToken(
+          roomCode,
+          `Viewer-${Math.floor(100 + Math.random() * 900)}`,
+          'viewer'
+        );
+
+        if (!isSubscribed) return;
+
+        if (!tokenData.isMock && tokenData.token && tokenData.serverUrl) {
+          const room = new Room({
+            adaptiveStream: false,
+            dynacast: false,
+          });
+          roomRef.current = room;
+
+          room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+            if (!room.canPlaybackAudio) {
+              setNeedsAudioUnlock(true);
+            } else {
+              setNeedsAudioUnlock(false);
+            }
+          });
+
+          room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+            if (track.kind === Track.Kind.Video && videoRef.current) {
+              track.attach(videoRef.current);
+              setStatus('connected');
+            }
+            if (track.kind === Track.Kind.Audio) {
+              attachAudioTrack(track);
+            }
+          });
+
+          await room.connect(tokenData.serverUrl, tokenData.token);
+          setStatus('connected');
+
+          room.remoteParticipants.forEach((participant) => {
+            participant.trackPublications.forEach((pub) => {
+              if (pub.isSubscribed && pub.track) {
+                if (pub.track.kind === Track.Kind.Video && videoRef.current) {
+                  pub.track.attach(videoRef.current);
+                  setStatus('connected');
+                }
+                if (pub.track.kind === Track.Kind.Audio) {
+                  attachAudioTrack(pub.track);
+                }
+              }
+            });
+          });
+        } else {
+          setStatus('connected');
+        }
+      } catch (err) {
+        console.error('Failed to join room:', err);
+      }
+    }
+
+    if (roomCode) {
+      joinRoom();
+    }
+
+    return () => {
+      isSubscribed = false;
+      audioElementsRef.current.forEach((el) => {
+        el.pause();
+        el.remove();
+      });
+      audioElementsRef.current = [];
+      if (roomRef.current) {
+        roomRef.current.disconnect();
+        roomRef.current = null;
+      }
+    };
+  }, [roomCode, attachAudioTrack]);
+
+  // 🔊 Audio unlock on user interaction
+  const unlockAudio = async () => {
+    setHasStarted(true);
+    setStatus('connected');
+
+    if (roomRef.current) {
+      try {
+        await roomRef.current.startAudio();
+      } catch (e) {
+        console.warn('LiveKit startAudio error:', e);
+      }
+    }
+
+    audioElementsRef.current.forEach((el) => {
+      el.muted = false;
+      el.play().catch((e) => console.warn('Audio play error:', e));
+    });
+
+    if (videoRef.current) {
+      videoRef.current.play().catch(() => {});
+    }
+
+    setNeedsAudioUnlock(false);
+  };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        if (containerRef.current?.requestFullscreen) {
+          await containerRef.current.requestFullscreen();
+        } else if ((containerRef.current as any)?.webkitRequestFullscreen) {
+          (containerRef.current as any).webkitRequestFullscreen();
+        }
+        setIsFullscreen(true);
+      } else {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+        setIsFullscreen(false);
+      }
+    } catch (err) {
+      console.warn('Fullscreen error:', err);
+    }
+  };
+
+  const toggleAudio = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const newMuted = !isAudioMuted;
+    setIsAudioMuted(newMuted);
+    audioElementsRef.current.forEach((el) => {
+      el.muted = newMuted;
+      if (!newMuted) el.play().catch(() => {});
+    });
+  };
+
+  // 🔍 Calculate boundary clamping for smooth panning
+  const clampPan = (newX: number, newY: number, currentScale: number) => {
+    if (currentScale <= 1) return { x: 0, y: 0 };
+    const container = containerRef.current;
+    if (!container) return { x: newX, y: newY };
+
+    const maxPanX = ((currentScale - 1) * container.clientWidth) / 2;
+    const maxPanY = ((currentScale - 1) * container.clientHeight) / 2;
+
+    return {
+      x: Math.max(-maxPanX, Math.min(maxPanX, newX)),
+      y: Math.max(-maxPanY, Math.min(maxPanY, newY)),
+    };
+  };
+
+  // 🔍 Manual Zoom Button Handlers
+  const handleZoomIn = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setScale((prev) => {
+      const next = Math.min(5, Number((prev + 0.5).toFixed(1)));
+      return next;
+    });
+  };
+
+  const handleZoomOut = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setScale((prev) => {
+      const next = Math.max(1, Number((prev - 0.5).toFixed(1)));
+      if (next === 1) setPan({ x: 0, y: 0 });
+      return next;
+    });
+  };
+
+  const handleResetZoom = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setScale(1);
+    setPan({ x: 0, y: 0 });
+  };
+
+  // 📱 Touch Gestures: Pinch-to-Zoom + Drag to Pan + Double Tap to Zoom
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      // 2 fingers = Pinch start
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      initialPinchDistRef.current = dist;
+      initialScaleRef.current = scale;
+      setIsDragging(true);
+    } else if (e.touches.length === 1) {
+      // 1 finger = Tap or Pan start
+      touchStartRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+        panX: pan.x,
+        panY: pan.y,
+        time: Date.now(),
+      };
+      if (scale > 1.05) {
+        setIsDragging(true);
+      }
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && initialPinchDistRef.current !== null) {
+      // Pinch to Zoom
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const factor = dist / initialPinchDistRef.current;
+      const newScale = Math.min(5, Math.max(1, Number((initialScaleRef.current * factor).toFixed(2))));
+      setScale(newScale);
+
+      // Clamp existing pan to new scale bounds
+      setPan((prev) => clampPan(prev.x, prev.y, newScale));
+    } else if (e.touches.length === 1 && scale > 1.05) {
+      // 1 finger Drag to Pan
+      const dx = e.touches[0].clientX - touchStartRef.current.x;
+      const dy = e.touches[0].clientY - touchStartRef.current.y;
+      const newX = touchStartRef.current.panX + dx;
+      const newY = touchStartRef.current.panY + dy;
+      setPan(clampPan(newX, newY, scale));
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    setIsDragging(false);
+
+    if (e.touches.length < 2) {
+      initialPinchDistRef.current = null;
+    }
+
+    // Check for Single Tap / Double Tap
+    if (e.changedTouches.length === 1) {
+      const touch = e.changedTouches[0];
+      const distX = Math.abs(touch.clientX - touchStartRef.current.x);
+      const distY = Math.abs(touch.clientY - touchStartRef.current.y);
+      const duration = Date.now() - touchStartRef.current.time;
+
+      if (distX < 12 && distY < 12 && duration < 280) {
+        const now = Date.now();
+        const timeSinceLastTap = now - lastTapTimeRef.current;
+        lastTapTimeRef.current = now;
+
+        if (timeSinceLastTap < 320) {
+          // ⚡ Double Tap: Toggle between 1x and 2.5x Zoom
+          if (scale > 1.2) {
+            handleResetZoom();
+          } else {
+            setScale(2.5);
+            setPan({ x: 0, y: 0 });
+          }
+        } else {
+          // Single tap: Unlock audio if needed
+          unlockAudio();
+        }
+      }
+    }
+  };
+
+  // 🖱️ Desktop Mouse Wheel Zoom
+  const handleWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 0.88;
+    setScale((prev) => {
+      const next = Math.min(5, Math.max(1, Number((prev * factor).toFixed(2))));
+      if (next === 1) setPan({ x: 0, y: 0 });
+      else setPan((p) => clampPan(p.x, p.y, next));
+      return next;
+    });
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onWheel={handleWheel}
+      className="relative w-screen h-screen bg-black overflow-hidden flex items-center justify-center select-none touch-none"
+    >
+      <TvOverlay isVisible={!hasStarted} onTapToPlay={unlockAudio} />
+
+      {/* 🚀 Interactive Pan & Zoom Video Viewport */}
+      <div className="w-full h-full flex items-center justify-center overflow-hidden pointer-events-none">
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          onPlay={() => setStatus('connected')}
+          onPlaying={() => setStatus('connected')}
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,
+            transformOrigin: 'center center',
+            transition: isDragging ? 'none' : 'transform 0.15s ease-out',
+          }}
+          className="w-full h-full object-contain will-change-transform"
+        />
+      </div>
+
+      {status === 'waiting' && hasStarted && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-center p-6 pointer-events-none">
+          <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mb-4" />
+          <h2 className="text-xl font-bold text-white mb-2">Connected to Room {roomCode}</h2>
+          <p className="text-sm text-zinc-400">Waiting for presenter video...</p>
+        </div>
+      )}
+
+      {/* 🔊 Audio Unlock Banner for Mobile Autoplay Policy */}
+      {needsAudioUnlock && hasStarted && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            unlockAudio();
+          }}
+          className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-2xl shadow-2xl cursor-pointer animate-bounce pointer-events-auto"
+        >
+          <Volume2 className="w-5 h-5 text-white animate-pulse" />
+          <span>Tap to Unmute Sound 🔊</span>
+        </div>
+      )}
+
+      {/* 🔍 Interactive Zoom Controls Floating Pill (Always Accessible) */}
+      <div className="absolute bottom-6 right-4 sm:right-6 z-40 flex items-center gap-1.5 p-1.5 bg-zinc-900/90 backdrop-blur-md border border-zinc-700/80 rounded-2xl shadow-2xl pointer-events-auto">
+        <button
+          onClick={handleZoomOut}
+          disabled={scale <= 1}
+          className={`p-2 rounded-xl transition-all cursor-pointer ${
+            scale <= 1
+              ? 'text-zinc-600 cursor-not-allowed'
+              : 'text-zinc-300 hover:text-white hover:bg-zinc-800'
+          }`}
+          title="Zoom Out"
+        >
+          <ZoomOut className="w-4 h-4" />
+        </button>
+
+        <span className="font-mono text-xs font-semibold px-2 min-w-[42px] text-center text-indigo-400">
+          {scale.toFixed(1)}x
+        </span>
+
+        <button
+          onClick={handleZoomIn}
+          disabled={scale >= 5}
+          className={`p-2 rounded-xl transition-all cursor-pointer ${
+            scale >= 5
+              ? 'text-zinc-600 cursor-not-allowed'
+              : 'text-zinc-300 hover:text-white hover:bg-zinc-800'
+          }`}
+          title="Zoom In"
+        >
+          <ZoomIn className="w-4 h-4" />
+        </button>
+
+        {scale > 1.05 && (
+          <button
+            onClick={handleResetZoom}
+            className="flex items-center gap-1 px-2.5 py-1.5 ml-1 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 rounded-xl text-xs font-medium border border-indigo-500/40 cursor-pointer transition-all"
+            title="Reset Zoom (1x)"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+        )}
+      </div>
+
+      {/* 🎛️ Floating Controls Header */}
+      <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-30 pointer-events-none">
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              router.push('/');
+            }}
+            className="p-2.5 rounded-xl bg-zinc-900/80 backdrop-blur-md border border-zinc-800 text-zinc-300 hover:text-white cursor-pointer"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900/80 backdrop-blur-md border border-zinc-800 rounded-full text-xs text-zinc-300 font-mono">
+            <Zap className="w-3.5 h-3.5 text-emerald-400" />
+            <span>PIN: {roomCode}</span>
+          </div>
+          {hasAudioTrack && (
+            <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs">
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Audio Active</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            onClick={toggleAudio}
+            className={`p-2.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer ${
+              isAudioMuted
+                ? 'bg-rose-500/20 border-rose-500/30 text-rose-400'
+                : 'bg-zinc-900/80 border-zinc-800 text-zinc-300 hover:text-white'
+            }`}
+            title={isAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
+          >
+            {isAudioMuted ? <VolumeX className="w-5 h-5 text-rose-400" /> : <Volume2 className="w-5 h-5 text-emerald-400" />}
+          </button>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleFullscreen();
+            }}
+            className="p-2.5 rounded-xl bg-indigo-600/90 hover:bg-indigo-600 backdrop-blur-md border border-indigo-500 text-white transition-all shadow-lg cursor-pointer"
+            title="Toggle Fullscreen"
+          >
+            {isFullscreen ? <Minimize className="w-5 h-5" /> : <Maximize className="w-5 h-5" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
