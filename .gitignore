@@ -22,6 +22,7 @@ backend/.env
 backend/.env.*
 !.env.example
 !backend/.env.example
+!frontend/.env.example
 
 # Build info
 *.tsbuildinfo
