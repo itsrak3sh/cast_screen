@@ -26,47 +26,38 @@ import {
   Sparkles
 } from 'lucide-react';
 
-type StreamQuality = '1080p-120' | '1080p' | '720p' | '480p';
+type StreamQuality = '1080p' | '720p' | '480p';
 
 const QUALITY_PRESETS: Record<
   StreamQuality,
   { label: string; badge: string; width: number; height: number; maxBitrate: number; maxFps: number; description: string }
 > = {
-  '1080p-120': {
-    label: '1080p Ultra 120 FPS ⚡',
-    badge: '1080p 120FPS',
-    width: 1920,
-    height: 1080,
-    maxBitrate: 6_000_000,
-    maxFps: 120,
-    description: 'Hyper-fluid 120Hz motion for ProMotion & gaming displays',
-  },
   '1080p': {
-    label: '1080p Full HD (60 FPS)',
+    label: '1080p Full HD (Crisp & Sharp)',
     badge: '1080p 60FPS',
     width: 1920,
     height: 1080,
-    maxBitrate: 3_800_000,
+    maxBitrate: 4_500_000,
     maxFps: 60,
-    description: 'Crisp text, code & 60 FPS motion (Recommended)',
+    description: 'Ultra-crisp 1080p text, code & 60 FPS motion (Recommended)',
   },
   '720p': {
-    label: '720p HD (60 FPS)',
+    label: '720p HD (Balanced)',
     badge: '720p 60FPS',
     width: 1280,
     height: 720,
-    maxBitrate: 2_000_000,
+    maxBitrate: 2_200_000,
     maxFps: 60,
-    description: 'Super smooth scrolling, low latency on average Wi-Fi',
+    description: 'Smooth performance & lower data usage',
   },
   '480p': {
-    label: '480p SD (30 FPS)',
+    label: '480p SD (Data Saver)',
     badge: '480p 30FPS',
     width: 854,
     height: 480,
-    maxBitrate: 900_000,
+    maxBitrate: 1_000_000,
     maxFps: 30,
-    description: 'Ultra-fast response for mobile data & slow connections',
+    description: 'Fast response on slow mobile networks',
   },
 };
 
@@ -201,7 +192,7 @@ function PresenterStudioContent() {
         try {
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
-              frameRate: { ideal: preset.maxFps, max: preset.maxFps },
+              frameRate: { ideal: 30, max: preset.maxFps },
               width: { ideal: preset.width },
               height: { ideal: preset.height },
             },
@@ -211,7 +202,7 @@ function PresenterStudioContent() {
           console.warn('Desktop displayMedia with audio failed, retrying video only:', captureErr);
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
-              frameRate: { ideal: preset.maxFps, max: preset.maxFps },
+              frameRate: { ideal: 30, max: preset.maxFps },
               width: { ideal: preset.width },
               height: { ideal: preset.height },
             },
@@ -291,7 +282,7 @@ function PresenterStudioContent() {
     if (!tokenData.isMock && tokenData.token && tokenData.serverUrl) {
       const room = new Room({
         adaptiveStream: false,
-        dynacast: true, // 🎯 CRITICAL: Pauses inactive simulcast layers, eliminating periodic CPU & bandwidth micro-jitters!
+        dynacast: false, // OFF: Never pauses or throttles full 1080p stream!
       });
       roomRef.current = room;
 
@@ -307,22 +298,18 @@ function PresenterStudioContent() {
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       const preset = QUALITY_PRESETS[streamQuality];
 
-      // 🚀 Publish Ultra-Smooth Stream with VP8 + Frame-rate preservation (No scroll stutter!)
+      // 🚀 Publish Pristine 1080p Stream (100% bandwidth dedicated to crystal-sharp text & code!)
       const localVideo = new LocalVideoTrack(videoTrack);
       localVideoTrackRef.current = localVideo;
 
       const videoPub = await room.localParticipant.publishTrack(localVideo, {
-        videoCodec: 'vp8', // VP8 guarantees instant motion sync & multi-device compatibility
-        simulcast: true, // Enables real multi-quality streams for viewers!
-        degradationPreference: 'maintain-framerate', // Prevents frame drops / stutter during fast scroll!
+        videoCodec: 'h264',
+        simulcast: false, // Single stream: 100% bitrate goes to razor-sharp full resolution!
+        degradationPreference: 'maintain-resolution', // 🎯 CRITICAL: NEVER downscales, text is always 100% sharp!
         videoEncoding: {
-          maxBitrate: preset.maxBitrate,
+          maxBitrate: isMobile ? 3_000_000 : preset.maxBitrate,
           maxFramerate: preset.maxFps,
         },
-        screenShareSimulcastLayers: [
-          new VideoPreset(854, 480, 800_000, 30), // 480p SD low-data layer
-          new VideoPreset(1280, 720, 1_900_000, 60), // 720p HD balanced layer
-        ],
       });
       localVideoPublicationRef.current = videoPub;
 
