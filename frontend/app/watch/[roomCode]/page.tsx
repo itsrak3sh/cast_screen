@@ -225,6 +225,14 @@ export default function ViewerTheater() {
             if (track.kind === Track.Kind.Video && videoRef.current) {
               videoPublicationRef.current = publication;
               track.attach(videoRef.current);
+              try {
+                const receiver = (track as any).receiver as RTCRtpReceiver | undefined;
+                if (receiver && 'playoutDelayHint' in receiver) {
+                  receiver.playoutDelayHint = 0.05;
+                }
+              } catch (e) {
+                console.warn('playoutDelayHint setup:', e);
+              }
               setStatus('connected');
             }
             if (track.kind === Track.Kind.Audio) {
@@ -241,6 +249,12 @@ export default function ViewerTheater() {
                 if (pub.track.kind === Track.Kind.Video && videoRef.current) {
                   videoPublicationRef.current = pub;
                   pub.track.attach(videoRef.current);
+                  try {
+                    const receiver = (pub.track as any).receiver as RTCRtpReceiver | undefined;
+                    if (receiver && 'playoutDelayHint' in receiver) {
+                      receiver.playoutDelayHint = 0.05;
+                    }
+                  } catch (e) {}
                   setStatus('connected');
                 }
                 if (pub.track.kind === Track.Kind.Audio) {

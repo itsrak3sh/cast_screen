@@ -282,7 +282,7 @@ function PresenterStudioContent() {
     if (!tokenData.isMock && tokenData.token && tokenData.serverUrl) {
       const room = new Room({
         adaptiveStream: false,
-        dynacast: false,
+        dynacast: true, // 🎯 CRITICAL: Pauses inactive simulcast layers, eliminating periodic CPU & bandwidth micro-jitters!
       });
       roomRef.current = room;
 
