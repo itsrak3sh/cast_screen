@@ -37,7 +37,7 @@ const QUALITY_PRESETS: Record<
     badge: '1080p 30FPS',
     width: 1920,
     height: 1080,
-    maxBitrate: 3_200_000,
+    maxBitrate: 2_800_000,
     maxFps: 30,
     description: 'Crisp code/text, cool Mac & zero fan noise (Recommended)',
   },
