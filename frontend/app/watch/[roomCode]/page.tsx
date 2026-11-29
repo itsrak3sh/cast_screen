@@ -9,7 +9,6 @@ import { TvOverlay } from '@/components/TvOverlay';
 import {
   ArrowLeft,
   Loader2,
-  Zap,
   Volume2,
   VolumeX,
   Maximize,
@@ -32,6 +31,10 @@ export default function ViewerTheater() {
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
   const [hasAudioTrack, setHasAudioTrack] = useState(false);
 
+  // 👁️ Auto-Hide UI Controls on Inactivity (Touches / Mouse / Keyboard)
+  const [showControls, setShowControls] = useState(true);
+  const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
+
   // 🔍 Pan & Zoom State
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -53,6 +56,35 @@ export default function ViewerTheater() {
   const initialPinchDistRef = useRef<number | null>(null);
   const initialScaleRef = useRef<number>(1);
   const lastTapTimeRef = useRef<number>(0);
+
+  // 🕒 Auto-hide controls timer (3 seconds inactivity)
+  const resetControlsTimer = useCallback(() => {
+    setShowControls(true);
+    if (hideControlsTimerRef.current) {
+      clearTimeout(hideControlsTimerRef.current);
+    }
+    hideControlsTimerRef.current = setTimeout(() => {
+      setShowControls(false);
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    resetControlsTimer();
+    const handleActivity = () => resetControlsTimer();
+
+    window.addEventListener('mousemove', handleActivity);
+    window.addEventListener('touchstart', handleActivity);
+    window.addEventListener('keydown', handleActivity);
+
+    return () => {
+      window.removeEventListener('mousemove', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      if (hideControlsTimerRef.current) {
+        clearTimeout(hideControlsTimerRef.current);
+      }
+    };
+  }, [resetControlsTimer]);
 
   // 🔊 Attach remote audio tracks reliably
   const attachAudioTrack = useCallback((track: RemoteTrack) => {
@@ -169,6 +201,7 @@ export default function ViewerTheater() {
   const unlockAudio = async () => {
     setHasStarted(true);
     setStatus('connected');
+    resetControlsTimer();
 
     if (roomRef.current) {
       try {
@@ -191,6 +224,7 @@ export default function ViewerTheater() {
   };
 
   const toggleFullscreen = async () => {
+    resetControlsTimer();
     try {
       if (!document.fullscreenElement) {
         if (containerRef.current?.requestFullscreen) {
@@ -212,6 +246,7 @@ export default function ViewerTheater() {
 
   const toggleAudio = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    resetControlsTimer();
     const newMuted = !isAudioMuted;
     setIsAudioMuted(newMuted);
     audioElementsRef.current.forEach((el) => {
@@ -238,6 +273,7 @@ export default function ViewerTheater() {
   // 🔍 Manual Zoom Button Handlers
   const handleZoomIn = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    resetControlsTimer();
     setScale((prev) => {
       const next = Math.min(5, Number((prev + 0.5).toFixed(1)));
       return next;
@@ -246,6 +282,7 @@ export default function ViewerTheater() {
 
   const handleZoomOut = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    resetControlsTimer();
     setScale((prev) => {
       const next = Math.max(1, Number((prev - 0.5).toFixed(1)));
       if (next === 1) setPan({ x: 0, y: 0 });
@@ -255,14 +292,16 @@ export default function ViewerTheater() {
 
   const handleResetZoom = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    resetControlsTimer();
     setScale(1);
     setPan({ x: 0, y: 0 });
   };
 
   // 📱 Touch Gestures: Pinch-to-Zoom + Drag to Pan + Double Tap to Zoom
   const handleTouchStart = (e: React.TouchEvent) => {
+    resetControlsTimer();
+
     if (e.touches.length === 2) {
-      // 2 fingers = Pinch start
       const dist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
@@ -271,7 +310,6 @@ export default function ViewerTheater() {
       initialScaleRef.current = scale;
       setIsDragging(true);
     } else if (e.touches.length === 1) {
-      // 1 finger = Tap or Pan start
       touchStartRef.current = {
         x: e.touches[0].clientX,
         y: e.touches[0].clientY,
@@ -286,8 +324,9 @@ export default function ViewerTheater() {
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
+    resetControlsTimer();
+
     if (e.touches.length === 2 && initialPinchDistRef.current !== null) {
-      // Pinch to Zoom
       const dist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
@@ -295,11 +334,8 @@ export default function ViewerTheater() {
       const factor = dist / initialPinchDistRef.current;
       const newScale = Math.min(5, Math.max(1, Number((initialScaleRef.current * factor).toFixed(2))));
       setScale(newScale);
-
-      // Clamp existing pan to new scale bounds
       setPan((prev) => clampPan(prev.x, prev.y, newScale));
     } else if (e.touches.length === 1 && scale > 1.05) {
-      // 1 finger Drag to Pan
       const dx = e.touches[0].clientX - touchStartRef.current.x;
       const dy = e.touches[0].clientY - touchStartRef.current.y;
       const newX = touchStartRef.current.panX + dx;
@@ -315,7 +351,6 @@ export default function ViewerTheater() {
       initialPinchDistRef.current = null;
     }
 
-    // Check for Single Tap / Double Tap
     if (e.changedTouches.length === 1) {
       const touch = e.changedTouches[0];
       const distX = Math.abs(touch.clientX - touchStartRef.current.x);
@@ -328,7 +363,6 @@ export default function ViewerTheater() {
         lastTapTimeRef.current = now;
 
         if (timeSinceLastTap < 320) {
-          // ⚡ Double Tap: Toggle between 1x and 2.5x Zoom
           if (scale > 1.2) {
             handleResetZoom();
           } else {
@@ -336,7 +370,6 @@ export default function ViewerTheater() {
             setPan({ x: 0, y: 0 });
           }
         } else {
-          // Single tap: Unlock audio if needed
           unlockAudio();
         }
       }
@@ -346,6 +379,7 @@ export default function ViewerTheater() {
   // 🖱️ Desktop Mouse Wheel Zoom
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
+    resetControlsTimer();
     const factor = e.deltaY < 0 ? 1.15 : 0.88;
     setScale((prev) => {
       const next = Math.min(5, Math.max(1, Number((prev * factor).toFixed(2))));
@@ -362,7 +396,10 @@ export default function ViewerTheater() {
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onWheel={handleWheel}
-      className="relative w-screen h-screen bg-black overflow-hidden flex items-center justify-center select-none touch-none"
+      onClick={resetControlsTimer}
+      className={`relative w-screen h-screen bg-black overflow-hidden flex items-center justify-center select-none touch-none ${
+        !showControls ? 'cursor-none' : 'cursor-default'
+      }`}
     >
       <TvOverlay isVisible={!hasStarted} onTapToPlay={unlockAudio} />
 
@@ -387,7 +424,7 @@ export default function ViewerTheater() {
       {status === 'waiting' && hasStarted && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-center p-6 pointer-events-none">
           <Loader2 className="w-10 h-10 text-indigo-400 animate-spin mb-4" />
-          <h2 className="text-xl font-bold text-white mb-2">Connected to Room {roomCode}</h2>
+          <h2 className="text-xl font-bold text-white mb-2">Connected to Broadcast</h2>
           <p className="text-sm text-zinc-400">Waiting for presenter video...</p>
         </div>
       )}
@@ -406,8 +443,14 @@ export default function ViewerTheater() {
         </div>
       )}
 
-      {/* 🔍 Interactive Zoom Controls Floating Pill (Always Accessible) */}
-      <div className="absolute bottom-6 right-4 sm:right-6 z-40 flex items-center gap-1.5 p-1.5 bg-zinc-900/90 backdrop-blur-md border border-zinc-700/80 rounded-2xl shadow-2xl pointer-events-auto">
+      {/* 🔍 Interactive Zoom Controls (Auto-Hides on Inactivity) */}
+      <div
+        className={`absolute bottom-6 right-4 sm:right-6 z-40 flex items-center gap-1.5 p-1.5 bg-zinc-900/90 backdrop-blur-md border border-zinc-700/80 rounded-2xl shadow-2xl transition-all duration-300 ease-in-out ${
+          showControls
+            ? 'opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 translate-y-4 pointer-events-none'
+        }`}
+      >
         <button
           onClick={handleZoomOut}
           disabled={scale <= 1}
@@ -450,21 +493,29 @@ export default function ViewerTheater() {
         )}
       </div>
 
-      {/* 🎛️ Floating Controls Header */}
-      <div className="absolute top-4 left-4 right-4 flex items-center justify-between z-30 pointer-events-none">
-        <div className="flex items-center gap-2 pointer-events-auto">
+      {/* 🎛️ Floating Controls Header (Auto-Hides on Inactivity & NO PIN DISPLAYED) */}
+      <div
+        className={`absolute top-4 left-4 right-4 flex items-center justify-between z-30 transition-all duration-300 ease-in-out ${
+          showControls
+            ? 'opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 -translate-y-4 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center gap-2">
           <button
             onClick={(e) => {
               e.stopPropagation();
               router.push('/');
             }}
             className="p-2.5 rounded-xl bg-zinc-900/80 backdrop-blur-md border border-zinc-800 text-zinc-300 hover:text-white cursor-pointer"
+            title="Leave Broadcast"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900/80 backdrop-blur-md border border-zinc-800 rounded-full text-xs text-zinc-300 font-mono">
-            <Zap className="w-3.5 h-3.5 text-emerald-400" />
-            <span>PIN: {roomCode}</span>
+          {/* Subtle Live Badge (PIN is hidden for security/clean view) */}
+          <div className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900/80 backdrop-blur-md border border-zinc-800 rounded-full text-xs text-zinc-300">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="font-medium text-emerald-400">Live</span>
           </div>
           {hasAudioTrack && (
             <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs">
@@ -474,7 +525,7 @@ export default function ViewerTheater() {
           )}
         </div>
 
-        <div className="flex items-center gap-2 pointer-events-auto">
+        <div className="flex items-center gap-2">
           <button
             onClick={toggleAudio}
             className={`p-2.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer ${

@@ -33,12 +33,14 @@ function PresenterStudioContent() {
   const [isQrOpen, setIsQrOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [hasTabAudio, setHasTabAudio] = useState(false);
+  const [isTabSoundMuted, setIsTabSoundMuted] = useState(false);
   const [isMicOn, setIsMicOn] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Ready to broadcast');
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const tabAudioTrackRef = useRef<LocalAudioTrack | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const micPublicationRef = useRef<LocalTrackPublication | null>(null);
   const roomRef = useRef<Room | null>(null);
@@ -53,6 +55,25 @@ function PresenterStudioContent() {
     stopScreenCast();
     const newCode = Math.floor(1000 + Math.random() * 9000).toString();
     router.push(`/present?room=${newCode}`);
+  };
+
+  // 🔊 Dynamic Tab/Computer Sound Mute/Unmute Toggle
+  const toggleTabSound = () => {
+    if (tabAudioTrackRef.current) {
+      if (isTabSoundMuted) {
+        tabAudioTrackRef.current.unmute();
+        setIsTabSoundMuted(false);
+      } else {
+        tabAudioTrackRef.current.mute();
+        setIsTabSoundMuted(true);
+      }
+    } else if (streamRef.current) {
+      const aTracks = streamRef.current.getAudioTracks();
+      if (aTracks.length > 0) {
+        aTracks[0].enabled = isTabSoundMuted;
+        setIsTabSoundMuted(!isTabSoundMuted);
+      }
+    }
   };
 
   // 🎙️ Dynamic Microphone Toggle (works before AND during broadcast)
@@ -118,12 +139,10 @@ function PresenterStudioContent() {
       let stream: MediaStream;
 
       if (isMobile) {
-        // 📱 MOBILE (Android / Mobile Chrome): Simple video: true avoids overconstraint errors with vertical resolution
         stream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
         });
       } else {
-        // 🖥️ DESKTOP (Mac / Windows / Linux): Request 60FPS + Tab Audio
         try {
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
@@ -188,6 +207,7 @@ function PresenterStudioContent() {
     const audioTracks = stream.getAudioTracks();
     const tabAudioTrack = audioTracks.length > 0 ? audioTracks[0] : null;
     setHasTabAudio(!!tabAudioTrack);
+    setIsTabSoundMuted(false);
 
     if ('contentHint' in videoTrack) {
       (videoTrack as any).contentHint = 'motion';
@@ -237,6 +257,7 @@ function PresenterStudioContent() {
       // Publish Tab/Screen Audio if present
       if (tabAudioTrack) {
         const localAudio = new LocalAudioTrack(tabAudioTrack);
+        tabAudioTrackRef.current = localAudio;
         await room.localParticipant.publishTrack(localAudio, {
           name: 'screen-audio',
           source: Track.Source.ScreenShareAudio,
@@ -270,6 +291,7 @@ function PresenterStudioContent() {
       micStreamRef.current.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
     }
+    tabAudioTrackRef.current = null;
     micPublicationRef.current = null;
     if (roomRef.current) {
       roomRef.current.disconnect();
@@ -280,6 +302,7 @@ function PresenterStudioContent() {
     }
     setIsCasting(false);
     setHasTabAudio(false);
+    setIsTabSoundMuted(false);
     setIsMicOn(false);
     setAudioNotice(null);
     setViewerCount(0);
@@ -308,9 +331,15 @@ function PresenterStudioContent() {
 
         <div className="flex items-center gap-2 sm:gap-3">
           {hasTabAudio && (
-            <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs font-medium">
-              <Volume2 className="w-3.5 h-3.5" />
-              <span>Sound Live</span>
+            <span
+              className={`hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border ${
+                !isTabSoundMuted
+                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                  : 'bg-zinc-800 border-zinc-700 text-zinc-400'
+              }`}
+            >
+              {!isTabSoundMuted ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span>{!isTabSoundMuted ? 'Tab Sound Live' : 'Tab Sound Muted'}</span>
             </span>
           )}
 
@@ -380,7 +409,7 @@ function PresenterStudioContent() {
               </div>
               <h2 className="text-2xl font-bold text-white mb-2">Ready to Broadcast</h2>
               <p className="text-sm text-zinc-400 mb-6">
-                Cast your phone screen or phone camera to your laptop and other screens in real-time.
+                Cast your screen or camera to 15+ devices in real-time with ultra-low latency.
               </p>
 
               {/* Mic Toggle Option */}
@@ -422,11 +451,28 @@ function PresenterStudioContent() {
 
           {/* Floating Controls Bar while Casting */}
           {isCasting && (
-            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-zinc-900/95 backdrop-blur-md border border-zinc-700 px-5 py-2.5 rounded-2xl shadow-2xl">
-              <span className="text-xs text-emerald-400 font-medium">● Live Stream</span>
+            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 sm:gap-3 bg-zinc-900/95 backdrop-blur-md border border-zinc-700 px-4 sm:px-5 py-2.5 rounded-2xl shadow-2xl">
+              <span className="text-xs text-emerald-400 font-medium">● Live</span>
 
               <div className="h-4 w-px bg-zinc-700" />
 
+              {/* 🔊 Computer / Tab Sound Toggle */}
+              {hasTabAudio && (
+                <button
+                  onClick={toggleTabSound}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-medium cursor-pointer transition-all ${
+                    !isTabSoundMuted
+                      ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
+                      : 'bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white'
+                  }`}
+                  title={!isTabSoundMuted ? 'Mute Computer/Tab Sound' : 'Unmute Computer/Tab Sound'}
+                >
+                  {!isTabSoundMuted ? <Volume2 className="w-3.5 h-3.5 text-emerald-400" /> : <VolumeX className="w-3.5 h-3.5 text-zinc-400" />}
+                  <span>{!isTabSoundMuted ? 'Sound ON' : 'Sound OFF'}</span>
+                </button>
+              )}
+
+              {/* 🎙️ Microphone Toggle */}
               <button
                 onClick={toggleMicrophone}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-medium cursor-pointer transition-all ${
