@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Room, RoomEvent, RemoteTrack, Track, RemoteTrackPublication } from 'livekit-client';
+import { Room, RoomEvent, RemoteTrack, Track, RemoteTrackPublication, VideoQuality } from 'livekit-client';
 import { getCastToken } from '@/services/tokenService';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { TvOverlay } from '@/components/TvOverlay';
@@ -24,9 +24,9 @@ import {
 type ViewerQuality = 'high' | 'medium' | 'low';
 
 const VIEWER_QUALITY_OPTIONS: Record<ViewerQuality, { label: string; badge: string; desc: string }> = {
-  high: { label: '1080p Ultra-Sharp', badge: '1080p', desc: 'Full native clarity & zero downscale' },
-  medium: { label: '720p Balanced', badge: '720p', desc: 'Smooth performance & reduced data' },
-  low: { label: '480p Data Saver', badge: '480p', desc: 'Saves mobile battery & data' },
+  high: { label: '1080p Full HD', badge: '1080p', desc: 'Maximum sharpness & 60 FPS' },
+  medium: { label: '720p HD', badge: '720p', desc: 'Smooth performance & lower data' },
+  low: { label: '480p SD', badge: '480p', desc: 'Fastest response & mobile data saver' },
 };
 
 export default function ViewerTheater() {
@@ -162,7 +162,7 @@ export default function ViewerTheater() {
     }
   }, []);
 
-  // 🎛️ Viewer Quality Switcher
+  // 🎛️ Viewer Quality Switcher (Switches LiveKit simulcast stream layer instantly!)
   const handleSelectQuality = (q: ViewerQuality) => {
     setSelectedQuality(q);
     setIsQualityMenuOpen(false);
@@ -170,15 +170,22 @@ export default function ViewerTheater() {
 
     if (videoPublicationRef.current) {
       try {
+        const lkQuality =
+          q === 'high'
+            ? VideoQuality.HIGH
+            : q === 'medium'
+            ? VideoQuality.MEDIUM
+            : VideoQuality.LOW;
+
+        videoPublicationRef.current.setVideoQuality(lkQuality);
+
         if (q === 'low') {
-          videoPublicationRef.current.setVideoFPS(20);
-        } else if (q === 'medium') {
           videoPublicationRef.current.setVideoFPS(30);
         } else {
           videoPublicationRef.current.setVideoFPS(60);
         }
       } catch (err) {
-        console.warn('Failed to adjust video FPS:', err);
+        console.warn('Failed to switch video quality:', err);
       }
     }
   };

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Room, RoomEvent, LocalVideoTrack, LocalAudioTrack, Track, LocalTrackPublication } from 'livekit-client';
+import { Room, RoomEvent, LocalVideoTrack, LocalAudioTrack, Track, LocalTrackPublication, VideoPreset } from 'livekit-client';
 import { getCastToken } from '@/services/tokenService';
 import { QrModal } from '@/components/QrModal';
 import { LiveViewersBadge } from '@/components/LiveViewersBadge';
@@ -26,38 +26,38 @@ import {
   Sparkles
 } from 'lucide-react';
 
-type StreamQuality = '1080p' | 'high' | '720p';
+type StreamQuality = '1080p' | '720p' | '480p';
 
 const QUALITY_PRESETS: Record<
   StreamQuality,
   { label: string; badge: string; width: number; height: number; maxBitrate: number; maxFps: number; description: string }
 > = {
   '1080p': {
-    label: '1080p Ultra-Low Latency (Zero Lag)',
-    badge: '1080p Real-Time',
+    label: '1080p Full HD',
+    badge: '1080p 60FPS',
     width: 1920,
     height: 1080,
-    maxBitrate: 3_800_000, // Sweet spot: crisp 1080p text without network congestion
+    maxBitrate: 3_800_000,
     maxFps: 60,
-    description: 'Crisp text, zero lag & smooth scrolling (Recommended)',
-  },
-  'high': {
-    label: '1080p Max FPS (High Bandwidth)',
-    badge: '1080p 60FPS High',
-    width: 1920,
-    height: 1080,
-    maxBitrate: 6_000_000,
-    maxFps: 60,
-    description: 'Ultra 60FPS for high-speed fiber internet',
+    description: 'Crisp text, code & 60 FPS motion (Recommended)',
   },
   '720p': {
-    label: '720p Fast Response (Low Data)',
-    badge: '720p Fast',
+    label: '720p HD',
+    badge: '720p 60FPS',
     width: 1280,
     height: 720,
-    maxBitrate: 2_200_000,
-    maxFps: 45,
-    description: 'Minimal latency on mobile data / slower Wi-Fi',
+    maxBitrate: 2_000_000,
+    maxFps: 60,
+    description: 'Super smooth scrolling, low latency on average Wi-Fi',
+  },
+  '480p': {
+    label: '480p SD (Data Saver)',
+    badge: '480p 30FPS',
+    width: 854,
+    height: 480,
+    maxBitrate: 900_000,
+    maxFps: 30,
+    description: 'Ultra-fast response for mobile data & slow connections',
   },
 };
 
@@ -70,6 +70,7 @@ function PresenterStudioContent() {
   const [castSource, setCastSource] = useState<'screen' | 'camera'>('screen');
   const [streamQuality, setStreamQuality] = useState<StreamQuality>('1080p');
   const [isQualityDropdownOpen, setIsQualityDropdownOpen] = useState(false);
+  const [isLiveQualityMenuOpen, setIsLiveQualityMenuOpen] = useState(false);
 
   const [viewerCount, setViewerCount] = useState(0);
   const [isQrOpen, setIsQrOpen] = useState(false);
@@ -85,6 +86,8 @@ function PresenterStudioContent() {
   const tabAudioTrackRef = useRef<LocalAudioTrack | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const micPublicationRef = useRef<LocalTrackPublication | null>(null);
+  const localVideoTrackRef = useRef<LocalVideoTrack | null>(null);
+  const localVideoPublicationRef = useRef<LocalTrackPublication | null>(null);
   const roomRef = useRef<Room | null>(null);
 
   const handleCopyCode = () => {
@@ -295,17 +298,24 @@ function PresenterStudioContent() {
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       const preset = QUALITY_PRESETS[streamQuality];
 
-      // 🚀 Publish Single Ultra-Efficient Stream (No simulcast overhead = Instant Real-Time Latency!)
+      // 🚀 Publish Ultra-Smooth Stream with VP8 + Frame-rate preservation (No scroll stutter!)
       const localVideo = new LocalVideoTrack(videoTrack);
-      await room.localParticipant.publishTrack(localVideo, {
-        videoCodec: 'h264',
-        simulcast: false, // Single stream avoids network congestion & buffer bloat over cross-region relay!
+      localVideoTrackRef.current = localVideo;
+
+      const videoPub = await room.localParticipant.publishTrack(localVideo, {
+        videoCodec: 'vp8', // VP8 guarantees instant motion sync & multi-device compatibility
+        simulcast: true, // Enables real multi-quality streams for viewers!
+        degradationPreference: 'maintain-framerate', // Prevents frame drops / stutter during fast scroll!
         videoEncoding: {
-          maxBitrate: isMobile ? 3_000_000 : preset.maxBitrate,
+          maxBitrate: preset.maxBitrate,
           maxFramerate: preset.maxFps,
         },
-        degradationPreference: 'maintain-resolution', // Keeps text sharp, never drops resolution!
+        screenShareSimulcastLayers: [
+          new VideoPreset(854, 480, 800_000, 30), // 480p SD low-data layer
+          new VideoPreset(1280, 720, 1_900_000, 60), // 720p HD balanced layer
+        ],
       });
+      localVideoPublicationRef.current = videoPub;
 
       // Publish Tab/Screen Audio if present
       if (tabAudioTrack) {
@@ -335,6 +345,44 @@ function PresenterStudioContent() {
     }
   };
 
+  // ⚡ Change Stream Quality Live During Active Broadcast!
+  const changeLiveStreamQuality = async (q: StreamQuality) => {
+    setStreamQuality(q);
+    setIsLiveQualityMenuOpen(false);
+    const preset = QUALITY_PRESETS[q];
+
+    if (localVideoPublicationRef.current?.track) {
+      const localTrack = localVideoPublicationRef.current.track as LocalVideoTrack;
+
+      // 1. Dynamically apply resolution and framerate to media track
+      try {
+        await localTrack.mediaStreamTrack.applyConstraints({
+          width: { ideal: preset.width },
+          height: { ideal: preset.height },
+          frameRate: { ideal: preset.maxFps, max: preset.maxFps },
+        });
+      } catch (err) {
+        console.warn('applyConstraints notice:', err);
+      }
+
+      // 2. Dynamically update RTCRtpSender encoding parameters
+      if (localTrack.sender) {
+        try {
+          const params = localTrack.sender.getParameters();
+          if (params.encodings && params.encodings.length > 0) {
+            params.encodings[0].maxBitrate = preset.maxBitrate;
+            params.encodings[0].maxFramerate = preset.maxFps;
+            await localTrack.sender.setParameters(params);
+          }
+        } catch (err) {
+          console.warn('Failed to update RTCRtpSender parameters:', err);
+        }
+      }
+    }
+
+    setStatusMessage(`● Broadcasting Live (${preset.badge})`);
+  };
+
   const stopScreenCast = () => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -346,6 +394,9 @@ function PresenterStudioContent() {
     }
     tabAudioTrackRef.current = null;
     micPublicationRef.current = null;
+    localVideoTrackRef.current = null;
+    localVideoPublicationRef.current = null;
+    setIsLiveQualityMenuOpen(false);
     if (roomRef.current) {
       roomRef.current.disconnect();
       roomRef.current = null;
@@ -559,8 +610,46 @@ function PresenterStudioContent() {
 
           {/* Floating Controls Bar while Casting */}
           {isCasting && (
-            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 sm:gap-3 bg-zinc-900/95 backdrop-blur-md border border-zinc-700 px-4 sm:px-5 py-2.5 rounded-2xl shadow-2xl">
-              <span className="text-xs text-emerald-400 font-medium">● {QUALITY_PRESETS[streamQuality].badge}</span>
+            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 sm:gap-3 bg-zinc-900/95 backdrop-blur-md border border-zinc-700 px-4 sm:px-5 py-2.5 rounded-2xl shadow-2xl z-40">
+              {/* Dynamic Live Quality Switcher */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsLiveQualityMenuOpen(!isLiveQualityMenuOpen)}
+                  className="flex items-center gap-1.5 px-3 py-1 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-semibold text-emerald-400 rounded-xl cursor-pointer transition-all active:scale-95"
+                  title="Change Live Broadcast Quality"
+                >
+                  <Zap className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{QUALITY_PRESETS[streamQuality].badge}</span>
+                  <ChevronDown className={`w-3 h-3 text-zinc-400 transition-transform ${isLiveQualityMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {isLiveQualityMenuOpen && (
+                  <div className="absolute bottom-full left-0 mb-2 w-56 bg-zinc-900/95 backdrop-blur-xl border border-zinc-700 rounded-2xl p-1.5 shadow-2xl z-50 flex flex-col gap-1">
+                    <div className="px-3 py-1.5 text-[11px] font-semibold text-zinc-400 border-b border-zinc-800">
+                      Live Streaming Quality
+                    </div>
+                    {(Object.keys(QUALITY_PRESETS) as StreamQuality[]).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => changeLiveStreamQuality(q)}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left cursor-pointer transition-all ${
+                          streamQuality === q
+                            ? 'bg-indigo-600/25 text-indigo-300 font-medium border border-indigo-500/40'
+                            : 'hover:bg-zinc-800 text-zinc-300'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-white">{QUALITY_PRESETS[q].label}</div>
+                          <div className="text-[10px] text-zinc-400">{QUALITY_PRESETS[q].description}</div>
+                        </div>
+                        {streamQuality === q && <Check className="w-4 h-4 text-emerald-400" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div className="h-4 w-px bg-zinc-700" />
 
@@ -596,7 +685,7 @@ function PresenterStudioContent() {
 
               <button
                 onClick={stopScreenCast}
-                className="flex items-center gap-1.5 px-3.5 py-1 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold rounded-xl cursor-pointer shadow-md"
+                className="flex items-center gap-1.5 px-3.5 py-1 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold rounded-xl cursor-pointer shadow-md active:scale-95"
               >
                 <StopCircle className="w-3.5 h-3.5" />
                 <span>Stop Cast</span>
