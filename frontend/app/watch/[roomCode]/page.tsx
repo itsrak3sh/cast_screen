@@ -31,7 +31,7 @@ export default function ViewerTheater() {
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
   const [hasAudioTrack, setHasAudioTrack] = useState(false);
 
-  // 👁️ 1-Tap Toggle UI Controls + Auto-Hide on Inactivity
+  // 👁️ Controls Visibility: 1-Tap Toggle + 5s Inactivity Timeout
   const [showControls, setShowControls] = useState(true);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastTouchTimeRef = useRef<number>(0);
@@ -57,41 +57,51 @@ export default function ViewerTheater() {
   const initialPinchDistRef = useRef<number | null>(null);
   const initialScaleRef = useRef<number>(1);
   const lastTapTimeRef = useRef<number>(0);
-  const singleTapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // 👁️ Reveal controls and schedule auto-hide after 3 seconds
-  const revealControls = useCallback(() => {
+  // 🕒 Keep controls visible and schedule auto-hide after 5 seconds of inactivity
+  const keepControlsAlive = useCallback((durationMs = 5000) => {
     setShowControls(true);
     if (hideControlsTimerRef.current) {
       clearTimeout(hideControlsTimerRef.current);
     }
     hideControlsTimerRef.current = setTimeout(() => {
       setShowControls(false);
-    }, 3000);
+    }, durationMs);
   }, []);
 
-  // ⚡ 1-Tap Toggle: Visible hai toh hide, hidden hai toh show!
-  const toggleControls = useCallback(() => {
+  // ⚡ 1-Tap Toggle: Visible -> Hide immediately | Hidden -> Show & start 5s timer
+  const handleScreenTapToggle = useCallback(() => {
     setShowControls((prev) => {
-      const nextState = !prev;
-      if (hideControlsTimerRef.current) {
-        clearTimeout(hideControlsTimerRef.current);
-        hideControlsTimerRef.current = null;
-      }
-      if (nextState) {
+      if (prev) {
+        // Was visible -> Hide immediately
+        if (hideControlsTimerRef.current) {
+          clearTimeout(hideControlsTimerRef.current);
+          hideControlsTimerRef.current = null;
+        }
+        return false;
+      } else {
+        // Was hidden -> Show and keep visible for 5 seconds
+        if (hideControlsTimerRef.current) {
+          clearTimeout(hideControlsTimerRef.current);
+        }
         hideControlsTimerRef.current = setTimeout(() => {
           setShowControls(false);
-        }, 3000);
+        }, 5000);
+        return true;
       }
-      return nextState;
     });
   }, []);
 
   useEffect(() => {
-    revealControls();
+    keepControlsAlive(5000);
 
-    const handleMouseMove = () => revealControls();
-    const handleKeyDown = () => revealControls();
+    const handleMouseMove = (e: MouseEvent) => {
+      // Only real mouse movements on desktop (ignore synthetic 0-delta touch movements)
+      if (e.movementX !== 0 || e.movementY !== 0) {
+        keepControlsAlive(4000);
+      }
+    };
+    const handleKeyDown = () => keepControlsAlive(5000);
 
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('keydown', handleKeyDown);
@@ -102,11 +112,8 @@ export default function ViewerTheater() {
       if (hideControlsTimerRef.current) {
         clearTimeout(hideControlsTimerRef.current);
       }
-      if (singleTapTimeoutRef.current) {
-        clearTimeout(singleTapTimeoutRef.current);
-      }
     };
-  }, [revealControls]);
+  }, [keepControlsAlive]);
 
   // 🔊 Attach remote audio tracks reliably
   const attachAudioTrack = useCallback((track: RemoteTrack) => {
@@ -245,7 +252,7 @@ export default function ViewerTheater() {
   };
 
   const toggleFullscreen = async () => {
-    revealControls();
+    keepControlsAlive(5000);
     try {
       if (!document.fullscreenElement) {
         if (containerRef.current?.requestFullscreen) {
@@ -267,7 +274,7 @@ export default function ViewerTheater() {
 
   const toggleAudio = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    revealControls();
+    keepControlsAlive(5000);
     const newMuted = !isAudioMuted;
     setIsAudioMuted(newMuted);
     audioElementsRef.current.forEach((el) => {
@@ -291,10 +298,10 @@ export default function ViewerTheater() {
     };
   };
 
-  // 🔍 Manual Zoom Button Handlers
+  // 🔍 Manual Zoom Button Handlers (Always keep controls alive while clicking buttons)
   const handleZoomIn = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    revealControls();
+    keepControlsAlive(5000);
     setScale((prev) => {
       const next = Math.min(5, Number((prev + 0.5).toFixed(1)));
       return next;
@@ -303,7 +310,7 @@ export default function ViewerTheater() {
 
   const handleZoomOut = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    revealControls();
+    keepControlsAlive(5000);
     setScale((prev) => {
       const next = Math.max(1, Number((prev - 0.5).toFixed(1)));
       if (next === 1) setPan({ x: 0, y: 0 });
@@ -313,7 +320,7 @@ export default function ViewerTheater() {
 
   const handleResetZoom = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    revealControls();
+    keepControlsAlive(5000);
     setScale(1);
     setPan({ x: 0, y: 0 });
   };
@@ -330,6 +337,7 @@ export default function ViewerTheater() {
       initialPinchDistRef.current = dist;
       initialScaleRef.current = scale;
       setIsDragging(true);
+      keepControlsAlive(5000);
     } else if (e.touches.length === 1) {
       touchStartRef.current = {
         x: e.touches[0].clientX,
@@ -356,6 +364,7 @@ export default function ViewerTheater() {
       const newScale = Math.min(5, Math.max(1, Number((initialScaleRef.current * factor).toFixed(2))));
       setScale(newScale);
       setPan((prev) => clampPan(prev.x, prev.y, newScale));
+      keepControlsAlive(5000);
     } else if (e.touches.length === 1 && scale > 1.05) {
       const dx = e.touches[0].clientX - touchStartRef.current.x;
       const dy = e.touches[0].clientY - touchStartRef.current.y;
@@ -373,56 +382,50 @@ export default function ViewerTheater() {
       initialPinchDistRef.current = null;
     }
 
+    // Check for stationary tap
     if (e.changedTouches.length === 1) {
       const touch = e.changedTouches[0];
       const distX = Math.abs(touch.clientX - touchStartRef.current.x);
       const distY = Math.abs(touch.clientY - touchStartRef.current.y);
       const duration = Date.now() - touchStartRef.current.time;
 
-      // Was it a stationary tap?
-      if (distX < 12 && distY < 12 && duration < 280) {
+      if (distX < 15 && distY < 15 && duration < 300) {
         const now = Date.now();
         const timeSinceLastTap = now - lastTapTimeRef.current;
         lastTapTimeRef.current = now;
 
         if (timeSinceLastTap < 300) {
-          // Double Tap: Cancel pending single-tap and toggle zoom
-          if (singleTapTimeoutRef.current) {
-            clearTimeout(singleTapTimeoutRef.current);
-            singleTapTimeoutRef.current = null;
-          }
+          // Double Tap: Toggle Zoom between 1x and 2.5x
           if (scale > 1.2) {
             handleResetZoom();
           } else {
             setScale(2.5);
             setPan({ x: 0, y: 0 });
           }
+          keepControlsAlive(5000);
         } else {
-          // Single Tap: Wait briefly for possible second tap, then toggle controls
-          if (singleTapTimeoutRef.current) {
-            clearTimeout(singleTapTimeoutRef.current);
-          }
-          singleTapTimeoutRef.current = setTimeout(() => {
-            unlockAudio();
-            toggleControls();
-            singleTapTimeoutRef.current = null;
-          }, 220);
+          // Single Tap: Instantly toggle controls & unlock audio!
+          unlockAudio();
+          handleScreenTapToggle();
         }
       }
     }
   };
 
-  // 🖱️ Desktop Mouse Click Toggle (ignores synthetic clicks from touch)
-  const handleContainerClick = () => {
-    if (Date.now() - lastTouchTimeRef.current < 400) return;
+  // 🖱️ Desktop Mouse Click Toggle (ignores synthetic clicks caused by touch)
+  const handleContainerClick = (e: React.MouseEvent) => {
+    if (Date.now() - lastTouchTimeRef.current < 450) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button')) return;
+
     unlockAudio();
-    toggleControls();
+    handleScreenTapToggle();
   };
 
   // 🖱️ Desktop Mouse Wheel Zoom
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
-    revealControls();
+    keepControlsAlive(5000);
     const factor = e.deltaY < 0 ? 1.15 : 0.88;
     setScale((prev) => {
       const next = Math.min(5, Math.max(1, Number((prev * factor).toFixed(2))));
@@ -486,9 +489,9 @@ export default function ViewerTheater() {
         </div>
       )}
 
-      {/* 🔍 Interactive Zoom Controls (1-Tap Toggle & Auto-Hides) */}
+      {/* 🔍 Interactive Zoom Controls (Stays visible for 5s while clicking) */}
       <div
-        className={`absolute bottom-6 right-4 sm:right-6 z-40 flex items-center gap-1.5 p-1.5 bg-zinc-900/90 backdrop-blur-md border border-zinc-700/80 rounded-2xl shadow-2xl transition-all duration-200 ease-in-out ${
+        className={`absolute bottom-6 right-4 sm:right-6 z-40 flex items-center gap-1.5 p-1.5 bg-zinc-900/90 backdrop-blur-md border border-zinc-700/80 rounded-2xl shadow-2xl transition-all duration-300 ease-in-out ${
           showControls
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 translate-y-4 pointer-events-none'
@@ -536,9 +539,9 @@ export default function ViewerTheater() {
         )}
       </div>
 
-      {/* 🎛️ Floating Controls Header (1-Tap Toggle & NO PIN DISPLAYED) */}
+      {/* 🎛️ Floating Controls Header (Stays visible for 5s while clicking) */}
       <div
-        className={`absolute top-4 left-4 right-4 flex items-center justify-between z-30 transition-all duration-200 ease-in-out ${
+        className={`absolute top-4 left-4 right-4 flex items-center justify-between z-30 transition-all duration-300 ease-in-out ${
           showControls
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 -translate-y-4 pointer-events-none'
