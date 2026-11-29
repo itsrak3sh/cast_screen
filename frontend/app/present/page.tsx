@@ -26,14 +26,23 @@ import {
   Sparkles
 } from 'lucide-react';
 
-type StreamQuality = '1080p' | '720p' | '480p';
+type StreamQuality = '1080p-120' | '1080p' | '720p' | '480p';
 
 const QUALITY_PRESETS: Record<
   StreamQuality,
   { label: string; badge: string; width: number; height: number; maxBitrate: number; maxFps: number; description: string }
 > = {
+  '1080p-120': {
+    label: '1080p Ultra 120 FPS ⚡',
+    badge: '1080p 120FPS',
+    width: 1920,
+    height: 1080,
+    maxBitrate: 6_000_000,
+    maxFps: 120,
+    description: 'Hyper-fluid 120Hz motion for ProMotion & gaming displays',
+  },
   '1080p': {
-    label: '1080p Full HD',
+    label: '1080p Full HD (60 FPS)',
     badge: '1080p 60FPS',
     width: 1920,
     height: 1080,
@@ -42,7 +51,7 @@ const QUALITY_PRESETS: Record<
     description: 'Crisp text, code & 60 FPS motion (Recommended)',
   },
   '720p': {
-    label: '720p HD',
+    label: '720p HD (60 FPS)',
     badge: '720p 60FPS',
     width: 1280,
     height: 720,
@@ -51,7 +60,7 @@ const QUALITY_PRESETS: Record<
     description: 'Super smooth scrolling, low latency on average Wi-Fi',
   },
   '480p': {
-    label: '480p SD (Data Saver)',
+    label: '480p SD (30 FPS)',
     badge: '480p 30FPS',
     width: 854,
     height: 480,
@@ -192,7 +201,7 @@ function PresenterStudioContent() {
         try {
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
-              frameRate: { ideal: 30, max: preset.maxFps },
+              frameRate: { ideal: preset.maxFps, max: preset.maxFps },
               width: { ideal: preset.width },
               height: { ideal: preset.height },
             },
@@ -202,7 +211,7 @@ function PresenterStudioContent() {
           console.warn('Desktop displayMedia with audio failed, retrying video only:', captureErr);
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
-              frameRate: { ideal: 30, max: preset.maxFps },
+              frameRate: { ideal: preset.maxFps, max: preset.maxFps },
               width: { ideal: preset.width },
               height: { ideal: preset.height },
             },

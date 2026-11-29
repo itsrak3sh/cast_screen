@@ -21,12 +21,13 @@ import {
   Zap
 } from 'lucide-react';
 
-type ViewerQuality = 'high' | 'medium' | 'low';
+type ViewerQuality = 'ultra' | 'high' | 'medium' | 'low';
 
 const VIEWER_QUALITY_OPTIONS: Record<ViewerQuality, { label: string; badge: string; desc: string }> = {
-  high: { label: '1080p Full HD', badge: '1080p', desc: 'Maximum sharpness & 60 FPS' },
-  medium: { label: '720p HD', badge: '720p', desc: 'Smooth performance & lower data' },
-  low: { label: '480p SD', badge: '480p', desc: 'Fastest response & mobile data saver' },
+  ultra: { label: '1080p Ultra (120 FPS)', badge: '120 FPS ⚡', desc: 'Hyper-smooth 120Hz for high refresh screens' },
+  high: { label: '1080p Full HD (60 FPS)', badge: '60 FPS', desc: 'Maximum sharpness & 60 FPS' },
+  medium: { label: '720p HD (60 FPS)', badge: '720p', desc: 'Smooth performance & lower data' },
+  low: { label: '480p SD (30 FPS)', badge: '480p', desc: 'Fastest response & mobile data saver' },
 };
 
 export default function ViewerTheater() {
@@ -162,7 +163,7 @@ export default function ViewerTheater() {
     }
   }, []);
 
-  // 🎛️ Viewer Quality Switcher (Switches LiveKit simulcast stream layer instantly!)
+  // 🎛️ Viewer Quality Switcher (Switches LiveKit simulcast stream layer & FPS instantly!)
   const handleSelectQuality = (q: ViewerQuality) => {
     setSelectedQuality(q);
     setIsQualityMenuOpen(false);
@@ -171,7 +172,7 @@ export default function ViewerTheater() {
     if (videoPublicationRef.current) {
       try {
         const lkQuality =
-          q === 'high'
+          q === 'ultra' || q === 'high'
             ? VideoQuality.HIGH
             : q === 'medium'
             ? VideoQuality.MEDIUM
@@ -179,7 +180,9 @@ export default function ViewerTheater() {
 
         videoPublicationRef.current.setVideoQuality(lkQuality);
 
-        if (q === 'low') {
+        if (q === 'ultra') {
+          videoPublicationRef.current.setVideoFPS(120);
+        } else if (q === 'low') {
           videoPublicationRef.current.setVideoFPS(30);
         } else {
           videoPublicationRef.current.setVideoFPS(60);
