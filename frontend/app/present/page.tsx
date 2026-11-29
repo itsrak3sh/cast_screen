@@ -18,6 +18,7 @@ import {
   Mic,
   MicOff,
   AlertTriangle,
+  Camera,
   Info
 } from 'lucide-react';
 
@@ -27,6 +28,7 @@ function PresenterStudioContent() {
   const roomCode = searchParams.get('room') || '1234';
 
   const [isCasting, setIsCasting] = useState(false);
+  const [castSource, setCastSource] = useState<'screen' | 'camera'>('screen');
   const [viewerCount, setViewerCount] = useState(0);
   const [isQrOpen, setIsQrOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -34,12 +36,25 @@ function PresenterStudioContent() {
   const [isMicOn, setIsMicOn] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Ready to broadcast');
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
+  const [supportsScreenShare, setSupportsScreenShare] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const micPublicationRef = useRef<LocalTrackPublication | null>(null);
   const roomRef = useRef<Room | null>(null);
+
+  useEffect(() => {
+    // Check if browser supports getDisplayMedia (iPhone Safari does not support screen capture)
+    if (typeof navigator !== 'undefined') {
+      const hasGetDisplayMedia = !!navigator.mediaDevices?.getDisplayMedia;
+      setSupportsScreenShare(hasGetGetDisplayMedia());
+    }
+
+    function hasGetGetDisplayMedia() {
+      return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
+    }
+  }, []);
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(roomCode);
@@ -56,7 +71,6 @@ function PresenterStudioContent() {
   // 🎙️ Dynamic Microphone Toggle (works before AND during broadcast)
   const toggleMicrophone = async () => {
     if (isMicOn) {
-      // Turn OFF mic
       if (micPublicationRef.current && roomRef.current) {
         try {
           await roomRef.current.localParticipant.unpublishTrack(micPublicationRef.current.track as any);
@@ -71,7 +85,6 @@ function PresenterStudioContent() {
       }
       setIsMicOn(false);
     } else {
-      // Turn ON mic
       try {
         const micStream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -100,108 +113,157 @@ function PresenterStudioContent() {
     }
   };
 
+  // 🚀 Start Screen Share (with smart mobile/Android fallback)
   const startScreenCast = async () => {
     try {
-      setStatusMessage('Requesting screen & audio permissions...');
+      setStatusMessage('Requesting screen permissions...');
       setAudioNotice(null);
 
-      // 🚀 Chromium screen & tab capture with audio flag
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          frameRate: { ideal: 60, max: 60 },
-          width: { ideal: 1920, max: 1920 },
-          height: { ideal: 1080, max: 1080 },
-        },
-        audio: true, // Boolean true ensures widest browser compatibility
-      });
-      streamRef.current = stream;
+      let stream: MediaStream;
 
-      const videoTrack = stream.getVideoTracks()[0];
-      const audioTracks = stream.getAudioTracks();
-      const tabAudioTrack = audioTracks.length > 0 ? audioTracks[0] : null;
-      setHasTabAudio(!!tabAudioTrack);
-
-      if (!tabAudioTrack && !isMicOn) {
-        setAudioNotice(
-          "macOS Notice: If you shared 'Entire Screen', macOS does not capture computer audio. To share audio: Share a 'Brave/Chrome Tab' (with 'Share audio' checked) or click 'Turn Mic ON' below."
-        );
-      }
-
-      if ('contentHint' in videoTrack) {
-        (videoTrack as any).contentHint = 'motion';
-      }
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
-
-      videoTrack.onended = () => {
-        stopScreenCast();
-      };
-
-      setIsCasting(true);
-      setStatusMessage('Connecting to LiveKit SFU Cloud...');
-
-      const tokenData = await getCastToken(roomCode, 'Presenter', 'presenter');
-
-      if (!tokenData.isMock && tokenData.token && tokenData.serverUrl) {
-        const room = new Room({
-          adaptiveStream: false,
-          dynacast: false,
-        });
-        roomRef.current = room;
-
-        room.on(RoomEvent.ParticipantConnected, () => {
-          setViewerCount(room.remoteParticipants.size);
-        });
-        room.on(RoomEvent.ParticipantDisconnected, () => {
-          setViewerCount(room.remoteParticipants.size);
-        });
-
-        await room.connect(tokenData.serverUrl, tokenData.token);
-
-        // 🚀 Optimized Video Stream (5 Mbps target for low-latency stability across regions)
-        const localVideo = new LocalVideoTrack(videoTrack);
-        await room.localParticipant.publishTrack(localVideo, {
-          videoCodec: 'h264',
-          simulcast: false,
-          videoEncoding: {
-            maxBitrate: 5_000_000,
-            maxFramerate: 60,
+      // Smart Capture: First try with audio (Desktop), fallback to video-only if mobile/Android rejects audio
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            frameRate: { ideal: 60, max: 60 },
+            width: { ideal: 1920, max: 1920 },
+            height: { ideal: 1080, max: 1080 },
           },
-          degradationPreference: 'maintain-resolution',
+          audio: true,
         });
-
-        // 🔊 Publish Tab/System Audio if captured
-        if (tabAudioTrack) {
-          const localAudio = new LocalAudioTrack(tabAudioTrack);
-          await room.localParticipant.publishTrack(localAudio, {
-            name: 'screen-audio',
-            source: Track.Source.ScreenShareAudio,
-          });
-        }
-
-        // 🎙️ Publish Mic Audio if already turned on
-        if (isMicOn && micStreamRef.current) {
-          const micTrack = micStreamRef.current.getAudioTracks()[0];
-          if (micTrack) {
-            const pub = await room.localParticipant.publishTrack(micTrack, {
-              name: 'mic-audio',
-              source: Track.Source.Microphone,
-            });
-            micPublicationRef.current = pub;
-          }
-        }
-
-        setStatusMessage('● Broadcasting Live (60 FPS Ultra-Low Latency)');
-      } else {
-        setStatusMessage('Preview active (Mock Mode)');
+      } catch (captureErr: any) {
+        console.warn('Audio capture constraint failed or rejected (common on Android). Retrying video-only:', captureErr);
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            frameRate: { ideal: 60, max: 60 },
+          },
+        });
       }
+
+      setCastSource('screen');
+      await initializeBroadcast(stream);
     } catch (err: unknown) {
       console.error('Error starting screen cast:', err);
       const msg = err instanceof Error ? err.message : 'Screen share permission canceled';
       setStatusMessage(msg);
       setIsCasting(false);
+    }
+  };
+
+  // 📷 Start Camera Broadcast (Works on ALL phones including iPhone iOS & Android)
+  const startCameraCast = async () => {
+    try {
+      setStatusMessage('Accessing phone camera...');
+      setAudioNotice(null);
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: 'environment' }, // Back camera by default on phones
+          width: { ideal: 1920, max: 1920 },
+          height: { ideal: 1080, max: 1080 },
+          frameRate: { ideal: 60, max: 60 },
+        },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
+
+      setCastSource('camera');
+      setIsMicOn(true); // Camera stream includes mic audio
+      await initializeBroadcast(stream);
+    } catch (err: unknown) {
+      console.error('Camera permission failed:', err);
+      const msg = err instanceof Error ? err.message : 'Camera permission canceled';
+      setStatusMessage(msg);
+      setIsCasting(false);
+    }
+  };
+
+  // ⚡ Universal LiveKit Broadcast Pipeline
+  const initializeBroadcast = async (stream: MediaStream) => {
+    streamRef.current = stream;
+
+    const videoTrack = stream.getVideoTracks()[0];
+    const audioTracks = stream.getAudioTracks();
+    const tabAudioTrack = audioTracks.length > 0 ? audioTracks[0] : null;
+    setHasTabAudio(!!tabAudioTrack);
+
+    if (!tabAudioTrack && !isMicOn) {
+      setAudioNotice(
+        "Notice: To share computer sound, choose 'Tab' when sharing or click 'Turn Mic ON' below."
+      );
+    }
+
+    if ('contentHint' in videoTrack) {
+      (videoTrack as any).contentHint = 'motion';
+    }
+
+    if (videoRef.current) {
+      videoRef.current.srcObject = stream;
+    }
+
+    videoTrack.onended = () => {
+      stopScreenCast();
+    };
+
+    setIsCasting(true);
+    setStatusMessage('Connecting to LiveKit SFU Cloud...');
+
+    const tokenData = await getCastToken(roomCode, 'Presenter', 'presenter');
+
+    if (!tokenData.isMock && tokenData.token && tokenData.serverUrl) {
+      const room = new Room({
+        adaptiveStream: false,
+        dynacast: false,
+      });
+      roomRef.current = room;
+
+      room.on(RoomEvent.ParticipantConnected, () => {
+        setViewerCount(room.remoteParticipants.size);
+      });
+      room.on(RoomEvent.ParticipantDisconnected, () => {
+        setViewerCount(room.remoteParticipants.size);
+      });
+
+      await room.connect(tokenData.serverUrl, tokenData.token);
+
+      // Publish Video (5 Mbps for stable 60FPS)
+      const localVideo = new LocalVideoTrack(videoTrack);
+      await room.localParticipant.publishTrack(localVideo, {
+        videoCodec: 'h264',
+        simulcast: false,
+        videoEncoding: {
+          maxBitrate: 5_000_000,
+          maxFramerate: 60,
+        },
+        degradationPreference: 'maintain-resolution',
+      });
+
+      // Publish Audio if present
+      if (tabAudioTrack) {
+        const localAudio = new LocalAudioTrack(tabAudioTrack);
+        await room.localParticipant.publishTrack(localAudio, {
+          name: 'screen-audio',
+          source: Track.Source.ScreenShareAudio,
+        });
+      }
+
+      // Publish Mic if turned on
+      if (isMicOn && micStreamRef.current) {
+        const micTrack = micStreamRef.current.getAudioTracks()[0];
+        if (micTrack) {
+          const pub = await room.localParticipant.publishTrack(micTrack, {
+            name: 'mic-audio',
+            source: Track.Source.Microphone,
+          });
+          micPublicationRef.current = pub;
+        }
+      }
+
+      setStatusMessage('● Broadcasting Live (60 FPS Ultra-Low Latency)');
+    } else {
+      setStatusMessage('Preview active (Mock Mode)');
     }
   };
 
@@ -242,7 +304,7 @@ function PresenterStudioContent() {
       <header className="h-16 border-b border-zinc-800 bg-zinc-900/60 px-4 sm:px-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-            <ScreenShare className="w-5 h-5" />
+            {castSource === 'camera' ? <Camera className="w-5 h-5" /> : <ScreenShare className="w-5 h-5" />}
           </div>
           <div>
             <h1 className="font-bold text-white text-sm">OmniCast Studio</h1>
@@ -253,23 +315,16 @@ function PresenterStudioContent() {
         <div className="flex items-center gap-2 sm:gap-3">
           {/* Audio Status Badges */}
           {hasTabAudio && (
-            <span className="flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs font-medium">
+            <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs font-medium">
               <Volume2 className="w-3.5 h-3.5" />
-              <span>Tab Sound Live</span>
+              <span>Sound Live</span>
             </span>
           )}
 
           {isMicOn && (
-            <span className="flex items-center gap-1 px-2.5 py-1 bg-indigo-500/10 border border-indigo-500/20 rounded-full text-indigo-300 text-xs font-medium">
+            <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-indigo-500/10 border border-indigo-500/20 rounded-full text-indigo-300 text-xs font-medium">
               <Mic className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Mic Voice Live</span>
-            </span>
-          )}
-
-          {!hasTabAudio && !isMicOn && isCasting && (
-            <span className="flex items-center gap-1 px-2.5 py-1 bg-amber-500/10 border border-amber-500/20 rounded-full text-amber-400 text-xs">
-              <VolumeX className="w-3.5 h-3.5" />
-              <span>No Audio</span>
+              <span>Mic Live</span>
             </span>
           )}
 
@@ -292,12 +347,12 @@ function PresenterStudioContent() {
             className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-xl text-xs font-medium border border-zinc-700 cursor-pointer"
           >
             <QrCode className="w-4 h-4 text-indigo-400" />
-            <span>Show QR</span>
+            <span className="hidden sm:inline">Show QR</span>
           </button>
         </div>
       </header>
 
-      {/* Audio Guidance Banner if Entire Screen was selected on Mac */}
+      {/* Audio Guidance Banner */}
       {audioNotice && (
         <div className="bg-amber-950/60 border-b border-amber-500/30 px-6 py-2.5 flex items-center justify-between text-xs text-amber-200">
           <div className="flex items-center gap-2">
@@ -315,8 +370,8 @@ function PresenterStudioContent() {
       )}
 
       {/* Main Studio Viewport */}
-      <main className="flex-1 flex flex-col items-center justify-center p-6">
-        <div className="relative w-full max-w-4xl aspect-video rounded-3xl bg-zinc-900 border border-zinc-800 overflow-hidden shadow-2xl flex items-center justify-center">
+      <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
+        <div className="relative w-full max-w-4xl aspect-[9/16] sm:aspect-video rounded-3xl bg-zinc-900 border border-zinc-800 overflow-hidden shadow-2xl flex items-center justify-center">
           <video
             ref={videoRef}
             autoPlay
@@ -332,7 +387,7 @@ function PresenterStudioContent() {
               </div>
               <h2 className="text-2xl font-bold text-white mb-2">Ready to Broadcast</h2>
               <p className="text-sm text-zinc-400 mb-6">
-                Broadcast your screen to 15+ devices in real-time with ultra-low latency.
+                Broadcast your screen or phone camera to 15+ devices in real-time.
               </p>
 
               {/* Mic Toggle Option */}
@@ -349,19 +404,34 @@ function PresenterStudioContent() {
                   {isMicOn ? <Mic className="w-4 h-4 text-emerald-400" /> : <MicOff className="w-4 h-4 text-zinc-400" />}
                   <span>{isMicOn ? '🎙️ Microphone Voice Enabled' : '🎙️ Click to Include Mic / Voice'}</span>
                 </button>
-                <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 text-center max-w-xs">
-                  <Info className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
-                  <span>On Mac: To share YouTube sound, choose <b>&quot;Tab&quot;</b> when prompted, or enable Mic above.</span>
-                </div>
               </div>
 
-              <button
-                onClick={startScreenCast}
-                className="w-full py-3.5 px-6 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-2xl transition-all shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <ScreenShare className="w-5 h-5" />
-                <span>Start Screen Share</span>
-              </button>
+              {/* Broadcast Action Buttons */}
+              <div className="flex flex-col gap-3">
+                {supportsScreenShare ? (
+                  <button
+                    onClick={startScreenCast}
+                    className="w-full py-3.5 px-6 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-2xl transition-all shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ScreenShare className="w-5 h-5" />
+                    <span>Start Screen Share</span>
+                  </button>
+                ) : (
+                  <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-300 text-center mb-1">
+                    <Info className="w-4 h-4 inline-block mr-1 -mt-0.5" />
+                    iOS (iPhone) does not allow browser screen recording. Use Camera Stream below!
+                  </div>
+                )}
+
+                {/* 📷 Phone Camera Stream Button */}
+                <button
+                  onClick={startCameraCast}
+                  className="w-full py-3 px-6 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold rounded-2xl border border-zinc-700 transition-all flex items-center justify-center gap-2 cursor-pointer text-sm"
+                >
+                  <Camera className="w-4 h-4 text-indigo-400" />
+                  <span>📷 Stream Phone Camera Live</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -372,7 +442,6 @@ function PresenterStudioContent() {
 
               <div className="h-4 w-px bg-zinc-700" />
 
-              {/* Dynamic Mic Toggle While Broadcasting */}
               <button
                 onClick={toggleMicrophone}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-medium cursor-pointer transition-all ${
