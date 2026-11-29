@@ -26,38 +26,38 @@ import {
   Sparkles
 } from 'lucide-react';
 
-type StreamQuality = '1080p' | '720p' | '480p';
+type StreamQuality = '1080p' | '1080p-60' | '720p';
 
 const QUALITY_PRESETS: Record<
   StreamQuality,
   { label: string; badge: string; width: number; height: number; maxBitrate: number; maxFps: number; description: string }
 > = {
   '1080p': {
-    label: '1080p Full HD (Crisp & Sharp)',
+    label: '1080p Crisp (30 FPS - Cool & Silent)',
+    badge: '1080p 30FPS',
+    width: 1920,
+    height: 1080,
+    maxBitrate: 3_200_000,
+    maxFps: 30,
+    description: 'Crisp code/text, cool Mac & zero fan noise (Recommended)',
+  },
+  '1080p-60': {
+    label: '1080p High Motion (60 FPS)',
     badge: '1080p 60FPS',
     width: 1920,
     height: 1080,
     maxBitrate: 4_500_000,
     maxFps: 60,
-    description: 'Ultra-crisp 1080p text, code & 60 FPS motion (Recommended)',
+    description: 'High framerate for fast video or game streaming',
   },
   '720p': {
     label: '720p HD (Balanced)',
-    badge: '720p 60FPS',
+    badge: '720p 30FPS',
     width: 1280,
     height: 720,
-    maxBitrate: 2_200_000,
-    maxFps: 60,
-    description: 'Smooth performance & lower data usage',
-  },
-  '480p': {
-    label: '480p SD (Data Saver)',
-    badge: '480p 30FPS',
-    width: 854,
-    height: 480,
-    maxBitrate: 1_000_000,
+    maxBitrate: 1_800_000,
     maxFps: 30,
-    description: 'Fast response on slow mobile networks',
+    description: 'Smooth performance on lower internet speed',
   },
 };
 
@@ -71,6 +71,7 @@ function PresenterStudioContent() {
   const [streamQuality, setStreamQuality] = useState<StreamQuality>('1080p');
   const [isQualityDropdownOpen, setIsQualityDropdownOpen] = useState(false);
   const [isLiveQualityMenuOpen, setIsLiveQualityMenuOpen] = useState(false);
+  const [showScreenMirrorPreview, setShowScreenMirrorPreview] = useState(false);
 
   const [viewerCount, setViewerCount] = useState(0);
   const [isQrOpen, setIsQrOpen] = useState(false);
@@ -293,7 +294,7 @@ function PresenterStudioContent() {
         setViewerCount(room.remoteParticipants.size);
       });
 
-      await room.connect(tokenData.serverUrl, tokenData.token);
+      await room.connect(tokenData.serverUrl, tokenData.token, { autoSubscribe: false });
 
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       const preset = QUALITY_PRESETS[streamQuality];
@@ -494,13 +495,67 @@ function PresenterStudioContent() {
       {/* Main Studio Viewport */}
       <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
         <div className="relative w-full max-w-4xl aspect-[9/16] sm:aspect-video rounded-3xl bg-zinc-900 border border-zinc-800 overflow-hidden shadow-2xl flex items-center justify-center">
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className={`w-full h-full object-contain ${!isCasting ? 'hidden' : 'block'}`}
-          />
+          {/* Active Screen Cast Studio View (Prevents recursive GPU mirror loops & heating!) */}
+          {isCasting && castSource === 'screen' ? (
+            <div className="flex flex-col items-center justify-center text-center p-8 max-w-lg z-10">
+              <div className="relative mb-6">
+                <div className="w-20 h-20 rounded-3xl bg-indigo-600/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shadow-xl">
+                  <ScreenShare className="w-10 h-10 text-indigo-400 animate-pulse" />
+                </div>
+                <span className="absolute -top-1 -right-1 flex h-4 w-4">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-4 w-4 bg-emerald-500"></span>
+                </span>
+              </div>
+
+              <h2 className="text-2xl font-bold text-white mb-1.5">You are Broadcasting Live</h2>
+              <p className="text-sm text-zinc-400 mb-6 leading-relaxed">
+                Streaming screen in <span className="text-emerald-400 font-semibold">{QUALITY_PRESETS[streamQuality].badge}</span> to <span className="text-white font-semibold">{viewerCount} screens</span>.
+              </p>
+
+              {/* Connected TV Quick Info */}
+              <div className="bg-zinc-800/80 border border-zinc-700/60 rounded-2xl p-4 w-full flex items-center justify-around mb-6 text-center">
+                <div>
+                  <div className="text-[11px] text-zinc-400 uppercase font-semibold">Room PIN</div>
+                  <div className="text-xl font-mono font-extrabold text-indigo-400 tracking-wider">{roomCode}</div>
+                </div>
+                <div className="h-8 w-px bg-zinc-700" />
+                <div>
+                  <div className="text-[11px] text-zinc-400 uppercase font-semibold">Smart TV URL</div>
+                  <div className="text-sm font-mono font-bold text-white">is.gd/tvcast</div>
+                </div>
+              </div>
+
+              {/* Optional Mirror Preview Toggle */}
+              <button
+                type="button"
+                onClick={() => setShowScreenMirrorPreview(!showScreenMirrorPreview)}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-white bg-zinc-800/60 hover:bg-zinc-800 border border-zinc-700 transition-all cursor-pointer"
+              >
+                <span>{showScreenMirrorPreview ? '🙈 Hide Mirror Preview' : '👁️ Show Mirror Preview'}</span>
+              </button>
+
+              {showScreenMirrorPreview && (
+                <div className="mt-4 w-full rounded-2xl overflow-hidden border border-zinc-700 shadow-xl">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full aspect-video object-contain bg-black"
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className={`w-full h-full object-contain ${!isCasting ? 'hidden' : 'block'}`}
+            />
+          )}
 
           {!isCasting && (
             <div className="text-center p-6 max-w-md">

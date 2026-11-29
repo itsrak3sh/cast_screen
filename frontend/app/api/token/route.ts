@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
       roomJoin: true,
       canPublish: isPresenter,
       canPublishData: true,
-      canSubscribe: true,
+      canSubscribe: !isPresenter, // Presenter only broadcasts, never subscribes (saves CPU & bandwidth!)
     });
 
     const token = await at.toJwt();
