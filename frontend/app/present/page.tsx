@@ -19,7 +19,7 @@ import {
   MicOff,
   AlertTriangle,
   Camera,
-  Info
+  Smartphone
 } from 'lucide-react';
 
 function PresenterStudioContent() {
@@ -36,25 +36,12 @@ function PresenterStudioContent() {
   const [isMicOn, setIsMicOn] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Ready to broadcast');
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
-  const [supportsScreenShare, setSupportsScreenShare] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const micPublicationRef = useRef<LocalTrackPublication | null>(null);
   const roomRef = useRef<Room | null>(null);
-
-  useEffect(() => {
-    // Check if browser supports getDisplayMedia (iPhone Safari does not support screen capture)
-    if (typeof navigator !== 'undefined') {
-      const hasGetDisplayMedia = !!navigator.mediaDevices?.getDisplayMedia;
-      setSupportsScreenShare(hasGetGetDisplayMedia());
-    }
-
-    function hasGetGetDisplayMedia() {
-      return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
-    }
-  }, []);
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(roomCode);
@@ -113,31 +100,45 @@ function PresenterStudioContent() {
     }
   };
 
-  // 🚀 Start Screen Share (with smart mobile/Android fallback)
+  // 🚀 Start Screen Share (Works seamlessly on Mobile Android AND Desktop)
   const startScreenCast = async () => {
     try {
       setStatusMessage('Requesting screen permissions...');
       setAudioNotice(null);
 
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        alert(
+          'Aapke phone ke is browser me screen recording API available nahi hai. Kripya Android Chrome ya Firefox me try karein, ya neeche Camera Share use karein!'
+        );
+        setStatusMessage('Browser screen capture not supported');
+        return;
+      }
+
+      const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       let stream: MediaStream;
 
-      // Smart Capture: First try with audio (Desktop), fallback to video-only if mobile/Android rejects audio
-      try {
+      if (isMobile) {
+        // 📱 MOBILE (Android / Mobile Chrome): Simple video: true avoids overconstraint errors with vertical resolution
         stream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            frameRate: { ideal: 60, max: 60 },
-            width: { ideal: 1920, max: 1920 },
-            height: { ideal: 1080, max: 1080 },
-          },
-          audio: true,
+          video: true,
         });
-      } catch (captureErr: any) {
-        console.warn('Audio capture constraint failed or rejected (common on Android). Retrying video-only:', captureErr);
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            frameRate: { ideal: 60, max: 60 },
-          },
-        });
+      } else {
+        // 🖥️ DESKTOP (Mac / Windows / Linux): Request 60FPS + Tab Audio
+        try {
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: {
+              frameRate: { ideal: 60, max: 60 },
+              width: { ideal: 1920, max: 1920 },
+              height: { ideal: 1080, max: 1080 },
+            },
+            audio: true,
+          });
+        } catch (captureErr) {
+          console.warn('Desktop displayMedia with audio failed, retrying video only:', captureErr);
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+          });
+        }
       }
 
       setCastSource('screen');
@@ -158,10 +159,9 @@ function PresenterStudioContent() {
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: { ideal: 'environment' }, // Back camera by default on phones
+          facingMode: { ideal: 'environment' },
           width: { ideal: 1920, max: 1920 },
           height: { ideal: 1080, max: 1080 },
-          frameRate: { ideal: 60, max: 60 },
         },
         audio: {
           echoCancellation: true,
@@ -170,7 +170,7 @@ function PresenterStudioContent() {
       });
 
       setCastSource('camera');
-      setIsMicOn(true); // Camera stream includes mic audio
+      setIsMicOn(true);
       await initializeBroadcast(stream);
     } catch (err: unknown) {
       console.error('Camera permission failed:', err);
@@ -188,12 +188,6 @@ function PresenterStudioContent() {
     const audioTracks = stream.getAudioTracks();
     const tabAudioTrack = audioTracks.length > 0 ? audioTracks[0] : null;
     setHasTabAudio(!!tabAudioTrack);
-
-    if (!tabAudioTrack && !isMicOn) {
-      setAudioNotice(
-        "Notice: To share computer sound, choose 'Tab' when sharing or click 'Turn Mic ON' below."
-      );
-    }
 
     if ('contentHint' in videoTrack) {
       (videoTrack as any).contentHint = 'motion';
@@ -228,19 +222,19 @@ function PresenterStudioContent() {
 
       await room.connect(tokenData.serverUrl, tokenData.token);
 
-      // Publish Video (5 Mbps for stable 60FPS)
+      // Publish Video
+      const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       const localVideo = new LocalVideoTrack(videoTrack);
       await room.localParticipant.publishTrack(localVideo, {
         videoCodec: 'h264',
         simulcast: false,
-        videoEncoding: {
-          maxBitrate: 5_000_000,
-          maxFramerate: 60,
-        },
+        videoEncoding: isMobile
+          ? { maxBitrate: 4_000_000 }
+          : { maxBitrate: 5_000_000, maxFramerate: 60 },
         degradationPreference: 'maintain-resolution',
       });
 
-      // Publish Audio if present
+      // Publish Tab/Screen Audio if present
       if (tabAudioTrack) {
         const localAudio = new LocalAudioTrack(tabAudioTrack);
         await room.localParticipant.publishTrack(localAudio, {
@@ -261,7 +255,7 @@ function PresenterStudioContent() {
         }
       }
 
-      setStatusMessage('● Broadcasting Live (60 FPS Ultra-Low Latency)');
+      setStatusMessage('● Broadcasting Live (Ultra-Low Latency)');
     } else {
       setStatusMessage('Preview active (Mock Mode)');
     }
@@ -313,7 +307,6 @@ function PresenterStudioContent() {
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Audio Status Badges */}
           {hasTabAudio && (
             <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs font-medium">
               <Volume2 className="w-3.5 h-3.5" />
@@ -383,11 +376,11 @@ function PresenterStudioContent() {
           {!isCasting && (
             <div className="text-center p-6 max-w-md">
               <div className="w-16 h-16 rounded-2xl bg-indigo-600/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 mx-auto mb-6">
-                <ScreenShare className="w-8 h-8" />
+                <Smartphone className="w-8 h-8" />
               </div>
               <h2 className="text-2xl font-bold text-white mb-2">Ready to Broadcast</h2>
               <p className="text-sm text-zinc-400 mb-6">
-                Broadcast your screen or phone camera to 15+ devices in real-time.
+                Cast your phone screen or phone camera to your laptop and other screens in real-time.
               </p>
 
               {/* Mic Toggle Option */}
@@ -402,34 +395,26 @@ function PresenterStudioContent() {
                   }`}
                 >
                   {isMicOn ? <Mic className="w-4 h-4 text-emerald-400" /> : <MicOff className="w-4 h-4 text-zinc-400" />}
-                  <span>{isMicOn ? '🎙️ Microphone Voice Enabled' : '🎙️ Click to Include Mic / Voice'}</span>
+                  <span>{isMicOn ? '🎙️ Microphone Voice Enabled' : '🎙️ Click to Include Voice / Mic'}</span>
                 </button>
               </div>
 
-              {/* Broadcast Action Buttons */}
+              {/* Broadcast Action Buttons - ALWAYS VISIBLE ON ALL DEVICES */}
               <div className="flex flex-col gap-3">
-                {supportsScreenShare ? (
-                  <button
-                    onClick={startScreenCast}
-                    className="w-full py-3.5 px-6 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-2xl transition-all shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <ScreenShare className="w-5 h-5" />
-                    <span>Start Screen Share</span>
-                  </button>
-                ) : (
-                  <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-300 text-center mb-1">
-                    <Info className="w-4 h-4 inline-block mr-1 -mt-0.5" />
-                    iOS (iPhone) does not allow browser screen recording. Use Camera Stream below!
-                  </div>
-                )}
+                <button
+                  onClick={startScreenCast}
+                  className="w-full py-4 px-6 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 cursor-pointer text-base"
+                >
+                  <ScreenShare className="w-5 h-5" />
+                  <span>📱 Start Screen Share (Phone / Laptop)</span>
+                </button>
 
-                {/* 📷 Phone Camera Stream Button */}
                 <button
                   onClick={startCameraCast}
-                  className="w-full py-3 px-6 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold rounded-2xl border border-zinc-700 transition-all flex items-center justify-center gap-2 cursor-pointer text-sm"
+                  className="w-full py-3 px-6 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-semibold rounded-2xl border border-zinc-700 transition-all flex items-center justify-center gap-2 cursor-pointer text-sm"
                 >
                   <Camera className="w-4 h-4 text-indigo-400" />
-                  <span>📷 Stream Phone Camera Live</span>
+                  <span>📷 Or Stream Camera Live</span>
                 </button>
               </div>
             </div>
@@ -438,7 +423,7 @@ function PresenterStudioContent() {
           {/* Floating Controls Bar while Casting */}
           {isCasting && (
             <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-zinc-900/95 backdrop-blur-md border border-zinc-700 px-5 py-2.5 rounded-2xl shadow-2xl">
-              <span className="text-xs text-emerald-400 font-medium">● 60 FPS Live</span>
+              <span className="text-xs text-emerald-400 font-medium">● Live Stream</span>
 
               <div className="h-4 w-px bg-zinc-700" />
 
