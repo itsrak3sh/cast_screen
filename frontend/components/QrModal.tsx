@@ -38,7 +38,7 @@ export function QrModal({ isOpen, onClose, roomCode }: QrModalProps) {
         <div className="p-4 bg-white rounded-2xl shadow-inner mb-6">
           <QRCodeSVG value={joinUrl} size={220} level="M" />
         </div>
-        <div className="w-full bg-zinc-800/80 p-3 rounded-xl flex items-center justify-between mb-4">
+        <div className="w-full bg-zinc-800/80 p-3 rounded-xl flex items-center justify-between mb-3">
           <div className="text-left mr-2">
             <p className="text-xs text-zinc-400">Room PIN</p>
             <p className="text-xl font-mono font-bold text-indigo-400 tracking-widest">{roomCode}</p>
@@ -50,6 +50,16 @@ export function QrModal({ isOpen, onClose, roomCode }: QrModalProps) {
             {copied ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
             {copied ? 'Copied' : 'Copy Link'}
           </button>
+        </div>
+
+        {/* 📺 Smart TV Quick Link */}
+        <div className="w-full bg-indigo-950/40 border border-indigo-500/30 rounded-xl p-2.5 text-xs text-zinc-300 flex flex-col gap-1 text-left">
+          <div className="font-semibold text-indigo-300 flex items-center gap-1.5">
+            <span>📺 Smart TV Quick URL:</span>
+          </div>
+          <p className="text-[11px] text-zinc-400">
+            TV browser me type karein: <span className="font-mono text-white font-bold bg-zinc-800 px-1.5 py-0.5 rounded">is.gd/castscreen</span>
+          </p>
         </div>
       </div>
     </div>
