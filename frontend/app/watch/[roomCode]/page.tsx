@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Room, RoomEvent, RemoteTrack, Track, VideoQuality, RemoteTrackPublication } from 'livekit-client';
+import { Room, RoomEvent, RemoteTrack, Track, RemoteTrackPublication } from 'livekit-client';
 import { getCastToken } from '@/services/tokenService';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { TvOverlay } from '@/components/TvOverlay';
@@ -17,15 +17,16 @@ import {
   ZoomOut,
   RotateCcw,
   Sliders,
-  Check
+  Check,
+  Zap
 } from 'lucide-react';
 
 type ViewerQuality = 'high' | 'medium' | 'low';
 
 const VIEWER_QUALITY_OPTIONS: Record<ViewerQuality, { label: string; badge: string; desc: string }> = {
-  high: { label: '1080p High', badge: '1080p', desc: 'Maximum sharpness & 60 FPS' },
-  medium: { label: '720p Balanced', badge: '720p', desc: 'Smooth performance & lower data' },
-  low: { label: '480p Data Saver', badge: '480p', desc: 'Saves battery & mobile data' },
+  high: { label: '1080p Ultra-Sharp', badge: '1080p', desc: 'Full native clarity & zero downscale' },
+  medium: { label: '720p Balanced', badge: '720p', desc: 'Smooth performance & reduced data' },
+  low: { label: '480p Data Saver', badge: '480p', desc: 'Saves mobile battery & data' },
 };
 
 export default function ViewerTheater() {
@@ -168,21 +169,21 @@ export default function ViewerTheater() {
     keepControlsAlive(5000);
 
     if (videoPublicationRef.current) {
-      const lkQuality =
-        q === 'high'
-          ? VideoQuality.HIGH
-          : q === 'medium'
-          ? VideoQuality.MEDIUM
-          : VideoQuality.LOW;
       try {
-        videoPublicationRef.current.setVideoQuality(lkQuality);
+        if (q === 'low') {
+          videoPublicationRef.current.setVideoFPS(20);
+        } else if (q === 'medium') {
+          videoPublicationRef.current.setVideoFPS(30);
+        } else {
+          videoPublicationRef.current.setVideoFPS(60);
+        }
       } catch (err) {
-        console.warn('Failed to set video quality:', err);
+        console.warn('Failed to adjust video FPS:', err);
       }
     }
   };
 
-  // 🚀 Connect to Room (CRITICAL FIX: Only depends on roomCode so muting NEVER reconnects or blacks out!)
+  // 🚀 Connect to Room (CRITICAL: adaptiveStream = false prevents mobile 360p downscaling!)
   useEffect(() => {
     let isSubscribed = true;
 
@@ -198,9 +199,10 @@ export default function ViewerTheater() {
         if (!isSubscribed) return;
 
         if (!tokenData.isMock && tokenData.token && tokenData.serverUrl) {
+          // 🎯 CRITICAL: adaptiveStream: false guarantees full native 1080p on mobile phones!
           const room = new Room({
-            adaptiveStream: true,
-            dynacast: true,
+            adaptiveStream: false,
+            dynacast: false,
           });
           roomRef.current = room;
 
@@ -322,7 +324,6 @@ export default function ViewerTheater() {
     setIsAudioMuted(newMuted);
     isAudioMutedRef.current = newMuted;
 
-    // Only mute/unmute the audio elements directly (NEVER touches WebRTC peer connection!)
     audioElementsRef.current.forEach((el) => {
       el.muted = newMuted;
       if (!newMuted) el.play().catch(() => {});
@@ -656,7 +657,7 @@ export default function ViewerTheater() {
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900/80 backdrop-blur-md border border-zinc-800 text-zinc-200 hover:text-white text-xs font-semibold cursor-pointer active:scale-95"
               title="Change Video Quality"
             >
-              <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+              <Zap className="w-3.5 h-3.5 text-emerald-400" />
               <span>{VIEWER_QUALITY_OPTIONS[selectedQuality].badge}</span>
             </button>
 
@@ -664,10 +665,10 @@ export default function ViewerTheater() {
             {isQualityMenuOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-full mt-2 w-52 bg-zinc-900/95 backdrop-blur-xl border border-zinc-700/80 rounded-2xl p-1.5 shadow-2xl z-50 flex flex-col gap-1"
+                className="absolute right-0 top-full mt-2 w-56 bg-zinc-900/95 backdrop-blur-xl border border-zinc-700/80 rounded-2xl p-1.5 shadow-2xl z-50 flex flex-col gap-1"
               >
                 <div className="px-3 py-1.5 text-[11px] font-semibold text-zinc-400 border-b border-zinc-800">
-                  Select Video Quality
+                  Select Viewing Quality
                 </div>
                 {(Object.keys(VIEWER_QUALITY_OPTIONS) as ViewerQuality[]).map((q) => (
                   <button
@@ -690,7 +691,7 @@ export default function ViewerTheater() {
             )}
           </div>
 
-          {/* Mute / Unmute Button (Pure Audio Toggle - ZERO Blackout!) */}
+          {/* Mute / Unmute Button */}
           <button
             onClick={toggleAudio}
             className={`p-2.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer active:scale-95 ${

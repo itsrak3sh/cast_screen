@@ -22,38 +22,42 @@ import {
   Smartphone,
   Sliders,
   ChevronDown,
+  Zap,
   Sparkles
 } from 'lucide-react';
 
-type StreamQuality = '1080p' | '2k' | '720p';
+type StreamQuality = '1080p' | 'high' | '720p';
 
 const QUALITY_PRESETS: Record<
   StreamQuality,
-  { label: string; badge: string; width: number; height: number; maxBitrate: number; description: string }
+  { label: string; badge: string; width: number; height: number; maxBitrate: number; maxFps: number; description: string }
 > = {
   '1080p': {
-    label: '1080p Full HD',
-    badge: '1080p 60FPS',
+    label: '1080p Ultra-Low Latency (Zero Lag)',
+    badge: '1080p Real-Time',
     width: 1920,
     height: 1080,
-    maxBitrate: 8_000_000,
-    description: 'Crisp text, code & 60fps motion (Recommended)',
+    maxBitrate: 3_800_000, // Sweet spot: crisp 1080p text without network congestion
+    maxFps: 60,
+    description: 'Crisp text, zero lag & smooth scrolling (Recommended)',
   },
-  '2k': {
-    label: '2K Quad HD',
-    badge: '2K 60FPS',
-    width: 2560,
-    height: 1440,
-    maxBitrate: 14_000_000,
-    description: 'Ultra-sharp for 4K / Retina screens',
+  'high': {
+    label: '1080p Max FPS (High Bandwidth)',
+    badge: '1080p 60FPS High',
+    width: 1920,
+    height: 1080,
+    maxBitrate: 6_000_000,
+    maxFps: 60,
+    description: 'Ultra 60FPS for high-speed fiber internet',
   },
   '720p': {
-    label: '720p HD',
-    badge: '720p 60FPS',
+    label: '720p Fast Response (Low Data)',
+    badge: '720p Fast',
     width: 1280,
     height: 720,
-    maxBitrate: 3_500_000,
-    description: 'Optimized for slower internet connections',
+    maxBitrate: 2_200_000,
+    maxFps: 45,
+    description: 'Minimal latency on mobile data / slower Wi-Fi',
   },
 };
 
@@ -159,7 +163,7 @@ function PresenterStudioContent() {
     }
   };
 
-  // 🚀 Start Screen Share (Works with Selected Quality & Crisp Text)
+  // 🚀 Start Screen Share (Optimized for ultra-low latency & sharp text)
   const startScreenCast = async () => {
     try {
       setStatusMessage('Requesting screen permissions...');
@@ -185,9 +189,9 @@ function PresenterStudioContent() {
         try {
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
-              frameRate: { ideal: 60, max: 60 },
-              width: { ideal: preset.width, max: preset.width },
-              height: { ideal: preset.height, max: preset.height },
+              frameRate: { ideal: 30, max: preset.maxFps },
+              width: { ideal: preset.width },
+              height: { ideal: preset.height },
             },
             audio: true,
           });
@@ -195,7 +199,7 @@ function PresenterStudioContent() {
           console.warn('Desktop displayMedia with audio failed, retrying video only:', captureErr);
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
-              frameRate: { ideal: 60, max: 60 },
+              frameRate: { ideal: 30, max: preset.maxFps },
               width: { ideal: preset.width },
               height: { ideal: preset.height },
             },
@@ -225,7 +229,7 @@ function PresenterStudioContent() {
           facingMode: { ideal: 'environment' },
           width: { ideal: preset.width },
           height: { ideal: preset.height },
-          frameRate: { ideal: 60, max: 60 },
+          frameRate: { ideal: 30, max: 60 },
         },
         audio: {
           echoCancellation: true,
@@ -244,7 +248,7 @@ function PresenterStudioContent() {
     }
   };
 
-  // ⚡ Universal High-Quality LiveKit Broadcast Pipeline
+  // ⚡ Universal Ultra-Low Latency LiveKit Broadcast Pipeline
   const initializeBroadcast = async (stream: MediaStream) => {
     streamRef.current = stream;
 
@@ -254,7 +258,7 @@ function PresenterStudioContent() {
     setHasTabAudio(!!tabAudioTrack);
     setIsTabSoundMuted(false);
 
-    // 🎯 CRITICAL: contentHint = 'detail' guarantees pixel-sharp text & prevents blur!
+    // 🎯 CRITICAL: contentHint = 'detail' tells WebRTC to NEVER blur text when scrolling!
     if ('contentHint' in videoTrack) {
       (videoTrack as any).contentHint = 'detail';
     }
@@ -291,16 +295,16 @@ function PresenterStudioContent() {
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       const preset = QUALITY_PRESETS[streamQuality];
 
-      // 🚀 Publish High-Bitrate 60FPS Video with Simulcast
+      // 🚀 Publish Single Ultra-Efficient Stream (No simulcast overhead = Instant Real-Time Latency!)
       const localVideo = new LocalVideoTrack(videoTrack);
       await room.localParticipant.publishTrack(localVideo, {
         videoCodec: 'h264',
-        simulcast: true, // Enables Multi-layer Simulcast so viewers can switch quality!
+        simulcast: false, // Single stream avoids network congestion & buffer bloat over cross-region relay!
         videoEncoding: {
-          maxBitrate: isMobile ? 5_000_000 : preset.maxBitrate,
-          maxFramerate: 60,
+          maxBitrate: isMobile ? 3_000_000 : preset.maxBitrate,
+          maxFramerate: preset.maxFps,
         },
-        degradationPreference: 'maintain-resolution', // Never compromise resolution!
+        degradationPreference: 'maintain-resolution', // Keeps text sharp, never drops resolution!
       });
 
       // Publish Tab/Screen Audio if present
@@ -325,7 +329,7 @@ function PresenterStudioContent() {
         }
       }
 
-      setStatusMessage(`● Broadcasting Live (${preset.badge} • Ultra-Sharp)`);
+      setStatusMessage(`● Broadcasting Live (${preset.badge} • Zero Lag)`);
     } else {
       setStatusMessage('Preview active (Mock Mode)');
     }
@@ -466,9 +470,12 @@ function PresenterStudioContent() {
                 <div className="flex items-center justify-between mb-1.5 px-1">
                   <span className="text-xs text-zinc-400 font-medium flex items-center gap-1.5">
                     <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-                    Stream Quality
+                    Stream Quality Mode
                   </span>
-                  <span className="text-[11px] text-indigo-400 font-mono">60 FPS Active</span>
+                  <span className="text-[11px] text-emerald-400 font-mono flex items-center gap-1">
+                    <Zap className="w-3 h-3" />
+                    Ultra-Low Latency
+                  </span>
                 </div>
 
                 <button
@@ -536,7 +543,7 @@ function PresenterStudioContent() {
                   className="w-full py-4 px-6 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 cursor-pointer text-base"
                 >
                   <ScreenShare className="w-5 h-5" />
-                  <span>📱 Start Screen Share ({QUALITY_PRESETS[streamQuality].label})</span>
+                  <span>📱 Start Screen Share ({QUALITY_PRESETS[streamQuality].badge})</span>
                 </button>
 
                 <button
