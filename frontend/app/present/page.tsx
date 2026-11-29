@@ -19,8 +19,43 @@ import {
   MicOff,
   AlertTriangle,
   Camera,
-  Smartphone
+  Smartphone,
+  Sliders,
+  ChevronDown,
+  Sparkles
 } from 'lucide-react';
+
+type StreamQuality = '1080p' | '2k' | '720p';
+
+const QUALITY_PRESETS: Record<
+  StreamQuality,
+  { label: string; badge: string; width: number; height: number; maxBitrate: number; description: string }
+> = {
+  '1080p': {
+    label: '1080p Full HD',
+    badge: '1080p 60FPS',
+    width: 1920,
+    height: 1080,
+    maxBitrate: 8_000_000,
+    description: 'Crisp text, code & 60fps motion (Recommended)',
+  },
+  '2k': {
+    label: '2K Quad HD',
+    badge: '2K 60FPS',
+    width: 2560,
+    height: 1440,
+    maxBitrate: 14_000_000,
+    description: 'Ultra-sharp for 4K / Retina screens',
+  },
+  '720p': {
+    label: '720p HD',
+    badge: '720p 60FPS',
+    width: 1280,
+    height: 720,
+    maxBitrate: 3_500_000,
+    description: 'Optimized for slower internet connections',
+  },
+};
 
 function PresenterStudioContent() {
   const searchParams = useSearchParams();
@@ -29,6 +64,9 @@ function PresenterStudioContent() {
 
   const [isCasting, setIsCasting] = useState(false);
   const [castSource, setCastSource] = useState<'screen' | 'camera'>('screen');
+  const [streamQuality, setStreamQuality] = useState<StreamQuality>('1080p');
+  const [isQualityDropdownOpen, setIsQualityDropdownOpen] = useState(false);
+
   const [viewerCount, setViewerCount] = useState(0);
   const [isQrOpen, setIsQrOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -121,7 +159,7 @@ function PresenterStudioContent() {
     }
   };
 
-  // 🚀 Start Screen Share (Works seamlessly on Mobile Android AND Desktop)
+  // 🚀 Start Screen Share (Works with Selected Quality & Crisp Text)
   const startScreenCast = async () => {
     try {
       setStatusMessage('Requesting screen permissions...');
@@ -136,6 +174,7 @@ function PresenterStudioContent() {
       }
 
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+      const preset = QUALITY_PRESETS[streamQuality];
       let stream: MediaStream;
 
       if (isMobile) {
@@ -147,15 +186,19 @@ function PresenterStudioContent() {
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: {
               frameRate: { ideal: 60, max: 60 },
-              width: { ideal: 1920, max: 1920 },
-              height: { ideal: 1080, max: 1080 },
+              width: { ideal: preset.width, max: preset.width },
+              height: { ideal: preset.height, max: preset.height },
             },
             audio: true,
           });
         } catch (captureErr) {
           console.warn('Desktop displayMedia with audio failed, retrying video only:', captureErr);
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: true,
+            video: {
+              frameRate: { ideal: 60, max: 60 },
+              width: { ideal: preset.width },
+              height: { ideal: preset.height },
+            },
           });
         }
       }
@@ -170,17 +213,19 @@ function PresenterStudioContent() {
     }
   };
 
-  // 📷 Start Camera Broadcast (Works on ALL phones including iPhone iOS & Android)
+  // 📷 Start Camera Broadcast
   const startCameraCast = async () => {
     try {
       setStatusMessage('Accessing phone camera...');
       setAudioNotice(null);
 
+      const preset = QUALITY_PRESETS[streamQuality];
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1920, max: 1920 },
-          height: { ideal: 1080, max: 1080 },
+          width: { ideal: preset.width },
+          height: { ideal: preset.height },
+          frameRate: { ideal: 60, max: 60 },
         },
         audio: {
           echoCancellation: true,
@@ -199,7 +244,7 @@ function PresenterStudioContent() {
     }
   };
 
-  // ⚡ Universal LiveKit Broadcast Pipeline
+  // ⚡ Universal High-Quality LiveKit Broadcast Pipeline
   const initializeBroadcast = async (stream: MediaStream) => {
     streamRef.current = stream;
 
@@ -209,8 +254,9 @@ function PresenterStudioContent() {
     setHasTabAudio(!!tabAudioTrack);
     setIsTabSoundMuted(false);
 
+    // 🎯 CRITICAL: contentHint = 'detail' guarantees pixel-sharp text & prevents blur!
     if ('contentHint' in videoTrack) {
-      (videoTrack as any).contentHint = 'motion';
+      (videoTrack as any).contentHint = 'detail';
     }
 
     if (videoRef.current) {
@@ -242,16 +288,19 @@ function PresenterStudioContent() {
 
       await room.connect(tokenData.serverUrl, tokenData.token);
 
-      // Publish Video
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+      const preset = QUALITY_PRESETS[streamQuality];
+
+      // 🚀 Publish High-Bitrate 60FPS Video with Simulcast
       const localVideo = new LocalVideoTrack(videoTrack);
       await room.localParticipant.publishTrack(localVideo, {
         videoCodec: 'h264',
-        simulcast: false,
-        videoEncoding: isMobile
-          ? { maxBitrate: 4_000_000 }
-          : { maxBitrate: 5_000_000, maxFramerate: 60 },
-        degradationPreference: 'maintain-resolution',
+        simulcast: true, // Enables Multi-layer Simulcast so viewers can switch quality!
+        videoEncoding: {
+          maxBitrate: isMobile ? 5_000_000 : preset.maxBitrate,
+          maxFramerate: 60,
+        },
+        degradationPreference: 'maintain-resolution', // Never compromise resolution!
       });
 
       // Publish Tab/Screen Audio if present
@@ -276,7 +325,7 @@ function PresenterStudioContent() {
         }
       }
 
-      setStatusMessage('● Broadcasting Live (Ultra-Low Latency)');
+      setStatusMessage(`● Broadcasting Live (${preset.badge} • Ultra-Sharp)`);
     } else {
       setStatusMessage('Preview active (Mock Mode)');
     }
@@ -412,6 +461,58 @@ function PresenterStudioContent() {
                 Cast your screen or camera to 15+ devices in real-time with ultra-low latency.
               </p>
 
+              {/* 🎛️ Presenter Quality Selector Dropdown */}
+              <div className="mb-6 relative">
+                <div className="flex items-center justify-between mb-1.5 px-1">
+                  <span className="text-xs text-zinc-400 font-medium flex items-center gap-1.5">
+                    <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+                    Stream Quality
+                  </span>
+                  <span className="text-[11px] text-indigo-400 font-mono">60 FPS Active</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsQualityDropdownOpen(!isQualityDropdownOpen)}
+                  className="w-full flex items-center justify-between px-4 py-3 bg-zinc-850 hover:bg-zinc-800 border border-zinc-700/80 rounded-2xl text-left transition-all cursor-pointer shadow-md"
+                >
+                  <div>
+                    <div className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-emerald-400" />
+                      <span>{QUALITY_PRESETS[streamQuality].label}</span>
+                    </div>
+                    <div className="text-xs text-zinc-400 mt-0.5">{QUALITY_PRESETS[streamQuality].description}</div>
+                  </div>
+                  <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform ${isQualityDropdownOpen ? 'rotate-180' : ''}`} />
+                </button>
+
+                {isQualityDropdownOpen && (
+                  <div className="absolute top-full left-0 right-0 mt-2 bg-zinc-900 border border-zinc-700 rounded-2xl p-1.5 shadow-2xl z-50 flex flex-col gap-1">
+                    {(Object.keys(QUALITY_PRESETS) as StreamQuality[]).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => {
+                          setStreamQuality(q);
+                          setIsQualityDropdownOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-left cursor-pointer transition-all ${
+                          streamQuality === q
+                            ? 'bg-indigo-600/20 text-indigo-300 font-medium border border-indigo-500/30'
+                            : 'hover:bg-zinc-800 text-zinc-300'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-white">{QUALITY_PRESETS[q].label}</div>
+                          <div className="text-[11px] text-zinc-400">{QUALITY_PRESETS[q].description}</div>
+                        </div>
+                        {streamQuality === q && <Check className="w-4 h-4 text-indigo-400" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Mic Toggle Option */}
               <div className="flex flex-col items-center gap-2 mb-6">
                 <button
@@ -428,14 +529,14 @@ function PresenterStudioContent() {
                 </button>
               </div>
 
-              {/* Broadcast Action Buttons - ALWAYS VISIBLE ON ALL DEVICES */}
+              {/* Broadcast Action Buttons */}
               <div className="flex flex-col gap-3">
                 <button
                   onClick={startScreenCast}
                   className="w-full py-4 px-6 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 cursor-pointer text-base"
                 >
                   <ScreenShare className="w-5 h-5" />
-                  <span>📱 Start Screen Share (Phone / Laptop)</span>
+                  <span>📱 Start Screen Share ({QUALITY_PRESETS[streamQuality].label})</span>
                 </button>
 
                 <button
@@ -452,7 +553,7 @@ function PresenterStudioContent() {
           {/* Floating Controls Bar while Casting */}
           {isCasting && (
             <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 sm:gap-3 bg-zinc-900/95 backdrop-blur-md border border-zinc-700 px-4 sm:px-5 py-2.5 rounded-2xl shadow-2xl">
-              <span className="text-xs text-emerald-400 font-medium">● Live</span>
+              <span className="text-xs text-emerald-400 font-medium">● {QUALITY_PRESETS[streamQuality].badge}</span>
 
               <div className="h-4 w-px bg-zinc-700" />
 

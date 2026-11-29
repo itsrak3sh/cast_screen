@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Room, RoomEvent, RemoteTrack, Track } from 'livekit-client';
+import { Room, RoomEvent, RemoteTrack, Track, VideoQuality, RemoteTrackPublication } from 'livekit-client';
 import { getCastToken } from '@/services/tokenService';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { TvOverlay } from '@/components/TvOverlay';
@@ -15,8 +15,18 @@ import {
   Minimize,
   ZoomIn,
   ZoomOut,
-  RotateCcw
+  RotateCcw,
+  Sliders,
+  Check
 } from 'lucide-react';
+
+type ViewerQuality = 'high' | 'medium' | 'low';
+
+const VIEWER_QUALITY_OPTIONS: Record<ViewerQuality, { label: string; badge: string; desc: string }> = {
+  high: { label: '1080p High', badge: '1080p', desc: 'Maximum sharpness & 60 FPS' },
+  medium: { label: '720p Balanced', badge: '720p', desc: 'Smooth performance & lower data' },
+  low: { label: '480p Data Saver', badge: '480p', desc: 'Saves battery & mobile data' },
+};
 
 export default function ViewerTheater() {
   const params = useParams();
@@ -31,10 +41,15 @@ export default function ViewerTheater() {
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
   const [hasAudioTrack, setHasAudioTrack] = useState(false);
 
+  // 🎛️ Viewer Quality Selection
+  const [selectedQuality, setSelectedQuality] = useState<ViewerQuality>('high');
+  const [isQualityMenuOpen, setIsQualityMenuOpen] = useState(false);
+
   // 👁️ Controls Visibility: 1-Tap Toggle + 5s Inactivity Timeout
   const [showControls, setShowControls] = useState(true);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastTouchTimeRef = useRef<number>(0);
+  const isAudioMutedRef = useRef<boolean>(false);
 
   // 🔍 Pan & Zoom State
   const [scale, setScale] = useState(1);
@@ -45,6 +60,7 @@ export default function ViewerTheater() {
   const containerRef = useRef<HTMLDivElement>(null);
   const roomRef = useRef<Room | null>(null);
   const audioElementsRef = useRef<HTMLAudioElement[]>([]);
+  const videoPublicationRef = useRef<RemoteTrackPublication | null>(null);
 
   // Gesture tracking refs
   const touchStartRef = useRef<{ x: number; y: number; panX: number; panY: number; time: number }>({
@@ -66,6 +82,7 @@ export default function ViewerTheater() {
     }
     hideControlsTimerRef.current = setTimeout(() => {
       setShowControls(false);
+      setIsQualityMenuOpen(false);
     }, durationMs);
   }, []);
 
@@ -77,6 +94,7 @@ export default function ViewerTheater() {
           clearTimeout(hideControlsTimerRef.current);
           hideControlsTimerRef.current = null;
         }
+        setIsQualityMenuOpen(false);
         return false;
       } else {
         if (hideControlsTimerRef.current) {
@@ -84,6 +102,7 @@ export default function ViewerTheater() {
         }
         hideControlsTimerRef.current = setTimeout(() => {
           setShowControls(false);
+          setIsQualityMenuOpen(false);
         }, 5000);
         return true;
       }
@@ -112,7 +131,7 @@ export default function ViewerTheater() {
     };
   }, [keepControlsAlive]);
 
-  // 🔊 Attach remote audio tracks reliably
+  // 🔊 Attach remote audio tracks reliably without triggering re-render
   const attachAudioTrack = useCallback((track: RemoteTrack) => {
     setHasAudioTrack(true);
 
@@ -125,7 +144,7 @@ export default function ViewerTheater() {
       const audioEl = track.attach() as HTMLAudioElement;
       (audioEl as any)._trackSid = track.sid;
       audioEl.autoplay = true;
-      audioEl.muted = isAudioMuted;
+      audioEl.muted = isAudioMutedRef.current;
       audioEl.setAttribute('playsinline', 'true');
       document.body.appendChild(audioEl);
       audioElementsRef.current.push(audioEl);
@@ -140,8 +159,30 @@ export default function ViewerTheater() {
     } catch (err) {
       console.warn('Failed to attach audio track:', err);
     }
-  }, [isAudioMuted]);
+  }, []);
 
+  // 🎛️ Viewer Quality Switcher
+  const handleSelectQuality = (q: ViewerQuality) => {
+    setSelectedQuality(q);
+    setIsQualityMenuOpen(false);
+    keepControlsAlive(5000);
+
+    if (videoPublicationRef.current) {
+      const lkQuality =
+        q === 'high'
+          ? VideoQuality.HIGH
+          : q === 'medium'
+          ? VideoQuality.MEDIUM
+          : VideoQuality.LOW;
+      try {
+        videoPublicationRef.current.setVideoQuality(lkQuality);
+      } catch (err) {
+        console.warn('Failed to set video quality:', err);
+      }
+    }
+  };
+
+  // 🚀 Connect to Room (CRITICAL FIX: Only depends on roomCode so muting NEVER reconnects or blacks out!)
   useEffect(() => {
     let isSubscribed = true;
 
@@ -158,8 +199,8 @@ export default function ViewerTheater() {
 
         if (!tokenData.isMock && tokenData.token && tokenData.serverUrl) {
           const room = new Room({
-            adaptiveStream: false,
-            dynacast: false,
+            adaptiveStream: true,
+            dynacast: true,
           });
           roomRef.current = room;
 
@@ -171,8 +212,9 @@ export default function ViewerTheater() {
             }
           });
 
-          room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+          room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication) => {
             if (track.kind === Track.Kind.Video && videoRef.current) {
+              videoPublicationRef.current = publication;
               track.attach(videoRef.current);
               setStatus('connected');
             }
@@ -188,6 +230,7 @@ export default function ViewerTheater() {
             participant.trackPublications.forEach((pub) => {
               if (pub.isSubscribed && pub.track) {
                 if (pub.track.kind === Track.Kind.Video && videoRef.current) {
+                  videoPublicationRef.current = pub;
                   pub.track.attach(videoRef.current);
                   setStatus('connected');
                 }
@@ -237,8 +280,10 @@ export default function ViewerTheater() {
     }
 
     audioElementsRef.current.forEach((el) => {
-      el.muted = false;
-      el.play().catch((e) => console.warn('Audio play error:', e));
+      el.muted = isAudioMutedRef.current;
+      if (!isAudioMutedRef.current) {
+        el.play().catch((e) => console.warn('Audio play error:', e));
+      }
     });
 
     if (videoRef.current) {
@@ -269,11 +314,15 @@ export default function ViewerTheater() {
     }
   };
 
+  // 🔊 Pure Mute Toggle (Zero Video Disruption or Blackout!)
   const toggleAudio = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     keepControlsAlive(5000);
     const newMuted = !isAudioMuted;
     setIsAudioMuted(newMuted);
+    isAudioMutedRef.current = newMuted;
+
+    // Only mute/unmute the audio elements directly (NEVER touches WebRTC peer connection!)
     audioElementsRef.current.forEach((el) => {
       el.muted = newMuted;
       if (!newMuted) el.play().catch(() => {});
@@ -295,7 +344,7 @@ export default function ViewerTheater() {
     };
   };
 
-  // 🔍 Manual Zoom Button Handlers (Always keep controls alive while clicking buttons)
+  // 🔍 Manual Zoom Button Handlers
   const handleZoomIn = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     keepControlsAlive(5000);
@@ -324,7 +373,6 @@ export default function ViewerTheater() {
 
   // 📱 Touch Gestures: Pinch-to-Zoom + Drag to Pan + 1-Tap Toggle + Double Tap Zoom
   const handleTouchStart = (e: React.TouchEvent) => {
-    // If user touched a button or interactive element, ignore background gesture handling
     const target = e.target as HTMLElement;
     if (target.closest('button') || target.closest('[data-interactive]')) {
       keepControlsAlive(5000);
@@ -384,7 +432,6 @@ export default function ViewerTheater() {
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    // If the touch ended on a button, do NOT treat it as a background screen tap!
     const target = e.target as HTMLElement;
     if (target.closest('button') || target.closest('[data-interactive]')) {
       keepControlsAlive(5000);
@@ -398,7 +445,6 @@ export default function ViewerTheater() {
       initialPinchDistRef.current = null;
     }
 
-    // Check for stationary tap on video background
     if (e.changedTouches.length === 1) {
       const touch = e.changedTouches[0];
       const distX = Math.abs(touch.clientX - touchStartRef.current.x);
@@ -411,7 +457,6 @@ export default function ViewerTheater() {
         lastTapTimeRef.current = now;
 
         if (timeSinceLastTap < 300) {
-          // Double Tap: Toggle Zoom between 1x and 2.5x
           if (scale > 1.2) {
             handleResetZoom();
           } else {
@@ -420,7 +465,6 @@ export default function ViewerTheater() {
           }
           keepControlsAlive(5000);
         } else {
-          // Single Tap on empty background: Toggle controls show/hide & unlock audio!
           unlockAudio();
           handleScreenTapToggle();
         }
@@ -428,7 +472,7 @@ export default function ViewerTheater() {
     }
   };
 
-  // 🖱️ Desktop Mouse Click Toggle on empty background
+  // 🖱️ Desktop Mouse Click Toggle
   const handleContainerClick = (e: React.MouseEvent) => {
     if (Date.now() - lastTouchTimeRef.current < 450) return;
     const target = e.target as HTMLElement;
@@ -562,7 +606,7 @@ export default function ViewerTheater() {
         )}
       </div>
 
-      {/* 🎛️ Floating Controls Header */}
+      {/* 🎛️ Floating Controls Header with Quality Switcher */}
       <div
         data-interactive="true"
         onTouchStart={(e) => e.stopPropagation()}
@@ -586,7 +630,7 @@ export default function ViewerTheater() {
             <ArrowLeft className="w-5 h-5" />
           </button>
 
-          {/* Clean Live Badge without room code */}
+          {/* Clean Live Badge */}
           <div className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900/80 backdrop-blur-md border border-zinc-800 rounded-full text-xs text-zinc-300 select-none">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <span className="font-medium text-emerald-400">Live</span>
@@ -595,12 +639,58 @@ export default function ViewerTheater() {
           {hasAudioTrack && (
             <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs select-none">
               <Volume2 className="w-3.5 h-3.5" />
-              <span>Audio Active</span>
+              <span>Audio</span>
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 relative">
+          {/* 🎛️ Viewer Quality Selector Button */}
+          <div className="relative">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsQualityMenuOpen(!isQualityMenuOpen);
+                keepControlsAlive(8000);
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900/80 backdrop-blur-md border border-zinc-800 text-zinc-200 hover:text-white text-xs font-semibold cursor-pointer active:scale-95"
+              title="Change Video Quality"
+            >
+              <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+              <span>{VIEWER_QUALITY_OPTIONS[selectedQuality].badge}</span>
+            </button>
+
+            {/* Quality Popup Menu */}
+            {isQualityMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-full mt-2 w-52 bg-zinc-900/95 backdrop-blur-xl border border-zinc-700/80 rounded-2xl p-1.5 shadow-2xl z-50 flex flex-col gap-1"
+              >
+                <div className="px-3 py-1.5 text-[11px] font-semibold text-zinc-400 border-b border-zinc-800">
+                  Select Video Quality
+                </div>
+                {(Object.keys(VIEWER_QUALITY_OPTIONS) as ViewerQuality[]).map((q) => (
+                  <button
+                    key={q}
+                    onClick={() => handleSelectQuality(q)}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left cursor-pointer transition-all ${
+                      selectedQuality === q
+                        ? 'bg-indigo-600/20 text-indigo-300 font-medium border border-indigo-500/30'
+                        : 'hover:bg-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-white">{VIEWER_QUALITY_OPTIONS[q].label}</div>
+                      <div className="text-[10px] text-zinc-400">{VIEWER_QUALITY_OPTIONS[q].desc}</div>
+                    </div>
+                    {selectedQuality === q && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Mute / Unmute Button (Pure Audio Toggle - ZERO Blackout!) */}
           <button
             onClick={toggleAudio}
             className={`p-2.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer active:scale-95 ${
@@ -613,6 +703,7 @@ export default function ViewerTheater() {
             {isAudioMuted ? <VolumeX className="w-5 h-5 text-rose-400" /> : <Volume2 className="w-5 h-5 text-emerald-400" />}
           </button>
 
+          {/* Fullscreen Button */}
           <button
             onClick={(e) => {
               e.stopPropagation();
