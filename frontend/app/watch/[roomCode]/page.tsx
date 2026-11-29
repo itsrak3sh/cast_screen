@@ -69,18 +69,16 @@ export default function ViewerTheater() {
     }, durationMs);
   }, []);
 
-  // ⚡ 1-Tap Toggle: Visible -> Hide immediately | Hidden -> Show & start 5s timer
+  // ⚡ 1-Tap Toggle on Video Background: Visible -> Hide | Hidden -> Show
   const handleScreenTapToggle = useCallback(() => {
     setShowControls((prev) => {
       if (prev) {
-        // Was visible -> Hide immediately
         if (hideControlsTimerRef.current) {
           clearTimeout(hideControlsTimerRef.current);
           hideControlsTimerRef.current = null;
         }
         return false;
       } else {
-        // Was hidden -> Show and keep visible for 5 seconds
         if (hideControlsTimerRef.current) {
           clearTimeout(hideControlsTimerRef.current);
         }
@@ -96,7 +94,6 @@ export default function ViewerTheater() {
     keepControlsAlive(5000);
 
     const handleMouseMove = (e: MouseEvent) => {
-      // Only real mouse movements on desktop (ignore synthetic 0-delta touch movements)
       if (e.movementX !== 0 || e.movementY !== 0) {
         keepControlsAlive(4000);
       }
@@ -327,6 +324,13 @@ export default function ViewerTheater() {
 
   // 📱 Touch Gestures: Pinch-to-Zoom + Drag to Pan + 1-Tap Toggle + Double Tap Zoom
   const handleTouchStart = (e: React.TouchEvent) => {
+    // If user touched a button or interactive element, ignore background gesture handling
+    const target = e.target as HTMLElement;
+    if (target.closest('button') || target.closest('[data-interactive]')) {
+      keepControlsAlive(5000);
+      return;
+    }
+
     lastTouchTimeRef.current = Date.now();
 
     if (e.touches.length === 2) {
@@ -353,6 +357,11 @@ export default function ViewerTheater() {
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button') || target.closest('[data-interactive]')) {
+      return;
+    }
+
     lastTouchTimeRef.current = Date.now();
 
     if (e.touches.length === 2 && initialPinchDistRef.current !== null) {
@@ -375,6 +384,13 @@ export default function ViewerTheater() {
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
+    // If the touch ended on a button, do NOT treat it as a background screen tap!
+    const target = e.target as HTMLElement;
+    if (target.closest('button') || target.closest('[data-interactive]')) {
+      keepControlsAlive(5000);
+      return;
+    }
+
     setIsDragging(false);
     lastTouchTimeRef.current = Date.now();
 
@@ -382,7 +398,7 @@ export default function ViewerTheater() {
       initialPinchDistRef.current = null;
     }
 
-    // Check for stationary tap
+    // Check for stationary tap on video background
     if (e.changedTouches.length === 1) {
       const touch = e.changedTouches[0];
       const distX = Math.abs(touch.clientX - touchStartRef.current.x);
@@ -404,7 +420,7 @@ export default function ViewerTheater() {
           }
           keepControlsAlive(5000);
         } else {
-          // Single Tap: Instantly toggle controls & unlock audio!
+          // Single Tap on empty background: Toggle controls show/hide & unlock audio!
           unlockAudio();
           handleScreenTapToggle();
         }
@@ -412,11 +428,11 @@ export default function ViewerTheater() {
     }
   };
 
-  // 🖱️ Desktop Mouse Click Toggle (ignores synthetic clicks caused by touch)
+  // 🖱️ Desktop Mouse Click Toggle on empty background
   const handleContainerClick = (e: React.MouseEvent) => {
     if (Date.now() - lastTouchTimeRef.current < 450) return;
     const target = e.target as HTMLElement;
-    if (target.closest('button')) return;
+    if (target.closest('button') || target.closest('[data-interactive]')) return;
 
     unlockAudio();
     handleScreenTapToggle();
@@ -478,6 +494,9 @@ export default function ViewerTheater() {
       {/* 🔊 Audio Unlock Banner for Mobile Autoplay Policy */}
       {needsAudioUnlock && hasStarted && (
         <div
+          data-interactive="true"
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
             unlockAudio();
@@ -489,8 +508,12 @@ export default function ViewerTheater() {
         </div>
       )}
 
-      {/* 🔍 Interactive Zoom Controls (Stays visible for 5s while clicking) */}
+      {/* 🔍 Interactive Zoom Controls Floating Pill */}
       <div
+        data-interactive="true"
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
         className={`absolute bottom-6 right-4 sm:right-6 z-40 flex items-center gap-1.5 p-1.5 bg-zinc-900/90 backdrop-blur-md border border-zinc-700/80 rounded-2xl shadow-2xl transition-all duration-300 ease-in-out ${
           showControls
             ? 'opacity-100 translate-y-0 pointer-events-auto'
@@ -500,27 +523,27 @@ export default function ViewerTheater() {
         <button
           onClick={handleZoomOut}
           disabled={scale <= 1}
-          className={`p-2 rounded-xl transition-all cursor-pointer ${
+          className={`p-2.5 rounded-xl transition-all cursor-pointer ${
             scale <= 1
               ? 'text-zinc-600 cursor-not-allowed'
-              : 'text-zinc-300 hover:text-white hover:bg-zinc-800'
+              : 'text-zinc-300 hover:text-white hover:bg-zinc-800 active:scale-95'
           }`}
           title="Zoom Out"
         >
           <ZoomOut className="w-4 h-4" />
         </button>
 
-        <span className="font-mono text-xs font-semibold px-2 min-w-[42px] text-center text-indigo-400">
+        <span className="font-mono text-xs font-semibold px-2 min-w-[42px] text-center text-indigo-400 select-none">
           {scale.toFixed(1)}x
         </span>
 
         <button
           onClick={handleZoomIn}
           disabled={scale >= 5}
-          className={`p-2 rounded-xl transition-all cursor-pointer ${
+          className={`p-2.5 rounded-xl transition-all cursor-pointer ${
             scale >= 5
               ? 'text-zinc-600 cursor-not-allowed'
-              : 'text-zinc-300 hover:text-white hover:bg-zinc-800'
+              : 'text-zinc-300 hover:text-white hover:bg-zinc-800 active:scale-95'
           }`}
           title="Zoom In"
         >
@@ -530,7 +553,7 @@ export default function ViewerTheater() {
         {scale > 1.05 && (
           <button
             onClick={handleResetZoom}
-            className="flex items-center gap-1 px-2.5 py-1.5 ml-1 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 rounded-xl text-xs font-medium border border-indigo-500/40 cursor-pointer transition-all"
+            className="flex items-center gap-1 px-3 py-1.5 ml-1 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 rounded-xl text-xs font-medium border border-indigo-500/40 cursor-pointer transition-all active:scale-95"
             title="Reset Zoom (1x)"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -539,8 +562,12 @@ export default function ViewerTheater() {
         )}
       </div>
 
-      {/* 🎛️ Floating Controls Header (Stays visible for 5s while clicking) */}
+      {/* 🎛️ Floating Controls Header */}
       <div
+        data-interactive="true"
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
         className={`absolute top-4 left-4 right-4 flex items-center justify-between z-30 transition-all duration-300 ease-in-out ${
           showControls
             ? 'opacity-100 translate-y-0 pointer-events-auto'
@@ -553,20 +580,20 @@ export default function ViewerTheater() {
               e.stopPropagation();
               router.push('/');
             }}
-            className="p-2.5 rounded-xl bg-zinc-900/80 backdrop-blur-md border border-zinc-800 text-zinc-300 hover:text-white cursor-pointer"
+            className="p-2.5 rounded-xl bg-zinc-900/80 backdrop-blur-md border border-zinc-800 text-zinc-300 hover:text-white cursor-pointer active:scale-95"
             title="Leave Broadcast"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
 
           {/* Clean Live Badge without room code */}
-          <div className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900/80 backdrop-blur-md border border-zinc-800 rounded-full text-xs text-zinc-300">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900/80 backdrop-blur-md border border-zinc-800 rounded-full text-xs text-zinc-300 select-none">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <span className="font-medium text-emerald-400">Live</span>
           </div>
 
           {hasAudioTrack && (
-            <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs">
+            <span className="hidden sm:flex items-center gap-1 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400 text-xs select-none">
               <Volume2 className="w-3.5 h-3.5" />
               <span>Audio Active</span>
             </span>
@@ -576,7 +603,7 @@ export default function ViewerTheater() {
         <div className="flex items-center gap-2">
           <button
             onClick={toggleAudio}
-            className={`p-2.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer ${
+            className={`p-2.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer active:scale-95 ${
               isAudioMuted
                 ? 'bg-rose-500/20 border-rose-500/30 text-rose-400'
                 : 'bg-zinc-900/80 border-zinc-800 text-zinc-300 hover:text-white'
@@ -591,7 +618,7 @@ export default function ViewerTheater() {
               e.stopPropagation();
               toggleFullscreen();
             }}
-            className="p-2.5 rounded-xl bg-indigo-600/90 hover:bg-indigo-600 backdrop-blur-md border border-indigo-500 text-white transition-all shadow-lg cursor-pointer"
+            className="p-2.5 rounded-xl bg-indigo-600/90 hover:bg-indigo-600 backdrop-blur-md border border-indigo-500 text-white transition-all shadow-lg cursor-pointer active:scale-95"
             title="Toggle Fullscreen"
           >
             {isFullscreen ? <Minimize className="w-5 h-5" /> : <Maximize className="w-5 h-5" />}
