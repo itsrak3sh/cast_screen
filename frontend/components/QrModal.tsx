@@ -58,7 +58,7 @@ export function QrModal({ isOpen, onClose, roomCode }: QrModalProps) {
             <span>📺 Smart TV Quick URL:</span>
           </div>
           <p className="text-[11px] text-zinc-400">
-            TV browser me type karein: <span className="font-mono text-white font-bold bg-zinc-800 px-1.5 py-0.5 rounded">is.gd/castscreen</span>
+            TV browser me type karein: <span className="font-mono text-white font-bold bg-zinc-800 px-1.5 py-0.5 rounded">is.gd/tvcast</span>
           </p>
         </div>
       </div>
