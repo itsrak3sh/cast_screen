@@ -58,9 +58,10 @@ export default function ViewerTheater() {
   const [isDragging, setIsDragging] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const roomRef = useRef<Room | null>(null);
-  const audioElementsRef = useRef<HTMLAudioElement[]>([]);
   const videoPublicationRef = useRef<RemoteTrackPublication | null>(null);
 
   // Gesture tracking refs
@@ -132,35 +133,64 @@ export default function ViewerTheater() {
     };
   }, [keepControlsAlive]);
 
-  // 🔊 Attach remote audio tracks reliably without triggering re-render
+  // ⚡ Helper: Force zero jitter buffer delay on an RTCRtpReceiver
+  const applyZeroDelay = useCallback((receiver?: RTCRtpReceiver | null) => {
+    if (!receiver) return;
+    try {
+      if ('playoutDelayHint' in receiver) {
+        receiver.playoutDelayHint = 0;
+      }
+      if ('jitterBufferTarget' in receiver) {
+        (receiver as any).jitterBufferTarget = 0;
+      }
+      if ('jitterBufferDelayHint' in receiver) {
+        (receiver as any).jitterBufferDelayHint = 0;
+      }
+    } catch (e) {
+      // ignore
+    }
+  }, []);
+
+  // ⚡ Universal Zero-Delay Playout Enforcer for Smart TVs & WebRTC
+  const enforceZeroLatency = useCallback((room?: Room | null) => {
+    if (!room) return;
+    try {
+      const pc =
+        (room as any)?.engine?.pcManager?.subscriber?.pc as RTCPeerConnection | undefined ||
+        (room as any)?.engine?.client?.peerConnection as RTCPeerConnection | undefined;
+      if (pc && typeof pc.getReceivers === 'function') {
+        pc.getReceivers().forEach(applyZeroDelay);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }, [applyZeroDelay]);
+
+  // 🔊 Attach remote audio tracks reliably to dedicated pre-rendered audio element
   const attachAudioTrack = useCallback((track: RemoteTrack) => {
     setHasAudioTrack(true);
 
-    const existing = audioElementsRef.current.find(
-      (el) => (el as any)._trackSid === track.sid
-    );
-    if (existing) return;
-
     try {
-      const audioEl = track.attach() as HTMLAudioElement;
-      (audioEl as any)._trackSid = track.sid;
-      audioEl.autoplay = true;
-      audioEl.muted = isAudioMutedRef.current;
-      audioEl.setAttribute('playsinline', 'true');
-      document.body.appendChild(audioEl);
-      audioElementsRef.current.push(audioEl);
+      track.setPlayoutDelay(0);
+      applyZeroDelay((track as any).receiver);
+    } catch (e) {}
 
-      const playPromise = audioEl.play();
-      if (playPromise !== undefined) {
-        playPromise.catch((err) => {
-          console.warn('Autoplay blocked by mobile browser policy:', err);
-          setNeedsAudioUnlock(true);
-        });
+    if (audioRef.current) {
+      try {
+        track.attach(audioRef.current);
+        audioRef.current.muted = isAudioMutedRef.current;
+        const playPromise = audioRef.current.play();
+        if (playPromise !== undefined) {
+          playPromise.catch((err) => {
+            console.warn('Audio play blocked by browser policy:', err);
+            setNeedsAudioUnlock(true);
+          });
+        }
+      } catch (err) {
+        console.warn('Failed to attach audio track to audioRef:', err);
       }
-    } catch (err) {
-      console.warn('Failed to attach audio track:', err);
     }
-  }, []);
+  }, [applyZeroDelay]);
 
   // 🎛️ Viewer Quality Switcher
   const handleSelectQuality = (q: ViewerQuality) => {
@@ -213,6 +243,11 @@ export default function ViewerTheater() {
           });
 
           room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication) => {
+            try {
+              track.setPlayoutDelay(0);
+              applyZeroDelay((track as any).receiver);
+            } catch (e) {}
+
             if (track.kind === Track.Kind.Video && videoRef.current) {
               videoPublicationRef.current = publication;
               track.attach(videoRef.current);
@@ -230,24 +265,12 @@ export default function ViewerTheater() {
                     console.warn('Autoplay blocked by TV browser policy:', e);
                   });
               }
-              try {
-                const receiver = (track as any).receiver as RTCRtpReceiver | undefined;
-                if (receiver) {
-                  if ('playoutDelayHint' in receiver) {
-                    receiver.playoutDelayHint = 0; // 🎯 CRITICAL: 0 eliminates jitter buffer queue delay on Smart TVs!
-                  }
-                  if ('jitterBufferDelayHint' in receiver) {
-                    (receiver as any).jitterBufferDelayHint = 0;
-                  }
-                }
-              } catch (e) {
-                console.warn('playoutDelayHint setup:', e);
-              }
               setStatus('connected');
             }
             if (track.kind === Track.Kind.Audio) {
               attachAudioTrack(track);
             }
+            enforceZeroLatency(room);
           });
 
           await room.connect(tokenData.serverUrl, tokenData.token);
@@ -256,6 +279,11 @@ export default function ViewerTheater() {
           room.remoteParticipants.forEach((participant) => {
             participant.trackPublications.forEach((pub) => {
               if (pub.isSubscribed && pub.track) {
+                try {
+                  pub.track.setPlayoutDelay(0);
+                  applyZeroDelay((pub.track as any).receiver);
+                } catch (e) {}
+
                 if (pub.track.kind === Track.Kind.Video && videoRef.current) {
                   videoPublicationRef.current = pub;
                   pub.track.attach(videoRef.current);
@@ -271,17 +299,6 @@ export default function ViewerTheater() {
                       })
                       .catch(() => {});
                   }
-                  try {
-                    const receiver = (pub.track as any).receiver as RTCRtpReceiver | undefined;
-                    if (receiver) {
-                      if ('playoutDelayHint' in receiver) {
-                        receiver.playoutDelayHint = 0;
-                      }
-                      if ('jitterBufferDelayHint' in receiver) {
-                        (receiver as any).jitterBufferDelayHint = 0;
-                      }
-                    }
-                  } catch (e) {}
                   setStatus('connected');
                 }
                 if (pub.track.kind === Track.Kind.Audio) {
@@ -290,6 +307,7 @@ export default function ViewerTheater() {
               }
             });
           });
+          enforceZeroLatency(room);
         } else {
           setStatus('connected');
         }
@@ -302,47 +320,74 @@ export default function ViewerTheater() {
       joinRoom();
     }
 
+    const latencyInterval = setInterval(() => {
+      if (roomRef.current) {
+        enforceZeroLatency(roomRef.current);
+      }
+    }, 2000);
+
     return () => {
       isSubscribed = false;
-      audioElementsRef.current.forEach((el) => {
-        el.pause();
-        el.remove();
-      });
-      audioElementsRef.current = [];
+      clearInterval(latencyInterval);
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.srcObject = null;
+      }
+      if (audioContextRef.current) {
+        audioContextRef.current.close().catch(() => {});
+        audioContextRef.current = null;
+      }
       if (roomRef.current) {
         roomRef.current.disconnect();
         roomRef.current = null;
       }
     };
-  }, [roomCode, attachAudioTrack]);
+  }, [roomCode, attachAudioTrack, enforceZeroLatency, applyZeroDelay]);
 
   // 🔊 Audio & Video unlock on user / TV remote interaction
   const unlockAudio = useCallback(async () => {
     setHasStarted(true);
     setStatus('connected');
 
+    // 1. Permanently unlock Web AudioContext on user interaction
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        if (!audioContextRef.current) {
+          audioContextRef.current = new AudioCtx();
+        }
+        if (audioContextRef.current.state === 'suspended') {
+          await audioContextRef.current.resume();
+        }
+      }
+    } catch (e) {
+      console.warn('AudioContext unlock notice:', e);
+    }
+
+    // 2. Play video element (keep muted - unmuting crashes Android TV WebView!)
     if (videoRef.current) {
-      videoRef.current.muted = true; // 🎯 CRITICAL: Keep video element muted! (Unmuting video causes Android TV to crash/abort playback!)
+      videoRef.current.muted = true;
       videoRef.current.play().catch(() => {});
     }
 
+    // 3. Play dedicated audio element
+    if (audioRef.current) {
+      audioRef.current.muted = isAudioMutedRef.current;
+      audioRef.current.play().catch((e) => console.warn('Audio element play notice:', e));
+    }
+
+    // 4. LiveKit room.startAudio() & enforce zero latency
     if (roomRef.current) {
       try {
         await roomRef.current.startAudio();
       } catch (e) {
-        console.warn('LiveKit startAudio error:', e);
+        console.warn('LiveKit startAudio notice:', e);
       }
+      enforceZeroLatency(roomRef.current);
     }
 
-    audioElementsRef.current.forEach((el) => {
-      el.muted = isAudioMutedRef.current;
-      if (!isAudioMutedRef.current) {
-        el.play().catch((e) => console.warn('Audio play error:', e));
-      }
-    });
-
     setNeedsAudioUnlock(false);
-  }, []);
+  }, [enforceZeroLatency]);
 
   // 📺 Smart TV Remote Control Handler (Haier TV, Android TV, webOS, Tizen)
   useEffect(() => {
@@ -396,10 +441,10 @@ export default function ViewerTheater() {
     setIsAudioMuted(newMuted);
     isAudioMutedRef.current = newMuted;
 
-    audioElementsRef.current.forEach((el) => {
-      el.muted = newMuted;
-      if (!newMuted) el.play().catch(() => {});
-    });
+    if (audioRef.current) {
+      audioRef.current.muted = newMuted;
+      if (!newMuted) audioRef.current.play().catch(() => {});
+    }
   };
 
   // 🔍 Calculate boundary clamping for smooth panning
@@ -610,6 +655,15 @@ export default function ViewerTheater() {
             transition: isDragging ? 'none' : 'transform 0.15s ease-out',
           }}
           className="w-full h-full object-contain will-change-transform"
+        />
+
+        {/* 🔊 Dedicated Pre-Rendered Audio Element (Unlocked via TV remote click) */}
+        <audio
+          ref={audioRef}
+          autoPlay
+          playsInline
+          controls={false}
+          className="hidden"
         />
       </div>
 

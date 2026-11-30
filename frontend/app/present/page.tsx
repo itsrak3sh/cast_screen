@@ -32,30 +32,30 @@ const QUALITY_PRESETS: Record<
   StreamQuality,
   { label: string; badge: string; width: number; height: number; maxBitrate: number; maxFps: number; description: string }
 > = {
-  '1080p': {
-    label: '1080p Full HD (Crisp Text & Code)',
-    badge: '1080p 30FPS',
-    width: 1920,
-    height: 1080,
-    maxBitrate: 2_600_000,
-    maxFps: 30,
-    description: 'Razor-sharp text for monitors, laptops & iPads',
-  },
   '720p': {
-    label: '720p Smart TV Fast (Zero Lag ⚡)',
+    label: '720p Smart TV Fast (Zero Lag ⚡ Recommended)',
     badge: '720p Zero Lag',
     width: 1280,
     height: 720,
     maxBitrate: 1_600_000,
     maxFps: 30,
-    description: 'Instant response on Smart TVs (Haier/Android TV) & weak Wi-Fi',
+    description: 'Instant response on Haier/Smart TV & weak Wi-Fi (Eliminates 2s delay)',
+  },
+  '1080p': {
+    label: '1080p Full HD (Crisp Text & Code)',
+    badge: '1080p 30FPS',
+    width: 1920,
+    height: 1080,
+    maxBitrate: 2_200_000,
+    maxFps: 30,
+    description: 'Razor-sharp text for monitors, laptops & iPads',
   },
   '1080p-60': {
     label: '1080p High Motion (60 FPS)',
     badge: '1080p 60FPS',
     width: 1920,
     height: 1080,
-    maxBitrate: 4_200_000,
+    maxBitrate: 3_800_000,
     maxFps: 60,
     description: 'Ultra 60FPS for high-speed fiber internet',
   },
@@ -68,7 +68,7 @@ function PresenterStudioContent() {
 
   const [isCasting, setIsCasting] = useState(false);
   const [castSource, setCastSource] = useState<'screen' | 'camera'>('screen');
-  const [streamQuality, setStreamQuality] = useState<StreamQuality>('1080p');
+  const [streamQuality, setStreamQuality] = useState<StreamQuality>('720p');
   const [isQualityDropdownOpen, setIsQualityDropdownOpen] = useState(false);
   const [isLiveQualityMenuOpen, setIsLiveQualityMenuOpen] = useState(false);
   const [showScreenMirrorPreview, setShowScreenMirrorPreview] = useState(false);
@@ -322,6 +322,12 @@ function PresenterStudioContent() {
           name: 'screen-audio',
           source: Track.Source.ScreenShareAudio,
         });
+        setAudioNotice(null);
+      } else if (!isMicOn) {
+        // macOS cannot capture system sound on Entire Screen - educate and offer 1-click Mic
+        setAudioNotice(
+          "Mac Note: Screen share me sound nahi mila. TV par aawaz bhejne ke liye neeche 'Turn Mic ON' dabayein, ya computer sound ke liye 'Chrome Tab' share karein."
+        );
       }
 
       // Publish Mic if turned on
@@ -334,6 +340,7 @@ function PresenterStudioContent() {
           });
           micPublicationRef.current = pub;
         }
+        setAudioNotice(null);
       }
 
       setStatusMessage(`● Broadcasting Live (${preset.badge} • Zero Lag)`);
