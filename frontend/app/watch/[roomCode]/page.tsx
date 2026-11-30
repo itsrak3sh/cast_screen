@@ -232,8 +232,13 @@ export default function ViewerTheater() {
               }
               try {
                 const receiver = (track as any).receiver as RTCRtpReceiver | undefined;
-                if (receiver && 'playoutDelayHint' in receiver) {
-                  receiver.playoutDelayHint = 0.05;
+                if (receiver) {
+                  if ('playoutDelayHint' in receiver) {
+                    receiver.playoutDelayHint = 0; // 🎯 CRITICAL: 0 eliminates jitter buffer queue delay on Smart TVs!
+                  }
+                  if ('jitterBufferDelayHint' in receiver) {
+                    (receiver as any).jitterBufferDelayHint = 0;
+                  }
                 }
               } catch (e) {
                 console.warn('playoutDelayHint setup:', e);
@@ -268,8 +273,13 @@ export default function ViewerTheater() {
                   }
                   try {
                     const receiver = (pub.track as any).receiver as RTCRtpReceiver | undefined;
-                    if (receiver && 'playoutDelayHint' in receiver) {
-                      receiver.playoutDelayHint = 0.05;
+                    if (receiver) {
+                      if ('playoutDelayHint' in receiver) {
+                        receiver.playoutDelayHint = 0;
+                      }
+                      if ('jitterBufferDelayHint' in receiver) {
+                        (receiver as any).jitterBufferDelayHint = 0;
+                      }
                     }
                   } catch (e) {}
                   setStatus('connected');

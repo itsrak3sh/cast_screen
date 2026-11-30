@@ -26,38 +26,38 @@ import {
   Sparkles
 } from 'lucide-react';
 
-type StreamQuality = '1080p' | '1080p-60' | '720p';
+type StreamQuality = '1080p' | '720p' | '1080p-60';
 
 const QUALITY_PRESETS: Record<
   StreamQuality,
   { label: string; badge: string; width: number; height: number; maxBitrate: number; maxFps: number; description: string }
 > = {
   '1080p': {
-    label: '1080p Crisp (30 FPS - Cool & Silent)',
+    label: '1080p Full HD (Crisp Text & Code)',
     badge: '1080p 30FPS',
     width: 1920,
     height: 1080,
-    maxBitrate: 2_800_000,
+    maxBitrate: 2_600_000,
     maxFps: 30,
-    description: 'Crisp code/text, cool Mac & zero fan noise (Recommended)',
+    description: 'Razor-sharp text for monitors, laptops & iPads',
+  },
+  '720p': {
+    label: '720p Smart TV Fast (Zero Lag ⚡)',
+    badge: '720p Zero Lag',
+    width: 1280,
+    height: 720,
+    maxBitrate: 1_600_000,
+    maxFps: 30,
+    description: 'Instant response on Smart TVs (Haier/Android TV) & weak Wi-Fi',
   },
   '1080p-60': {
     label: '1080p High Motion (60 FPS)',
     badge: '1080p 60FPS',
     width: 1920,
     height: 1080,
-    maxBitrate: 4_500_000,
+    maxBitrate: 4_200_000,
     maxFps: 60,
-    description: 'High framerate for fast video or game streaming',
-  },
-  '720p': {
-    label: '720p HD (Balanced)',
-    badge: '720p 30FPS',
-    width: 1280,
-    height: 720,
-    maxBitrate: 1_800_000,
-    maxFps: 30,
-    description: 'Smooth performance on lower internet speed',
+    description: 'Ultra 60FPS for high-speed fiber internet',
   },
 };
 
