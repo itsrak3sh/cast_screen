@@ -216,6 +216,20 @@ export default function ViewerTheater() {
             if (track.kind === Track.Kind.Video && videoRef.current) {
               videoPublicationRef.current = publication;
               track.attach(videoRef.current);
+              videoRef.current.muted = true;
+              videoRef.current.setAttribute('playsinline', 'true');
+              videoRef.current.setAttribute('webkit-playsinline', 'true');
+              const playPromise = videoRef.current.play();
+              if (playPromise !== undefined) {
+                playPromise
+                  .then(() => {
+                    setHasStarted(true);
+                    setStatus('connected');
+                  })
+                  .catch((e) => {
+                    console.warn('Autoplay blocked by TV browser policy:', e);
+                  });
+              }
               try {
                 const receiver = (track as any).receiver as RTCRtpReceiver | undefined;
                 if (receiver && 'playoutDelayHint' in receiver) {
@@ -240,6 +254,18 @@ export default function ViewerTheater() {
                 if (pub.track.kind === Track.Kind.Video && videoRef.current) {
                   videoPublicationRef.current = pub;
                   pub.track.attach(videoRef.current);
+                  videoRef.current.muted = true;
+                  videoRef.current.setAttribute('playsinline', 'true');
+                  videoRef.current.setAttribute('webkit-playsinline', 'true');
+                  const playPromise = videoRef.current.play();
+                  if (playPromise !== undefined) {
+                    playPromise
+                      .then(() => {
+                        setHasStarted(true);
+                        setStatus('connected');
+                      })
+                      .catch(() => {});
+                  }
                   try {
                     const receiver = (pub.track as any).receiver as RTCRtpReceiver | undefined;
                     if (receiver && 'playoutDelayHint' in receiver) {
@@ -280,10 +306,15 @@ export default function ViewerTheater() {
     };
   }, [roomCode, attachAudioTrack]);
 
-  // 🔊 Audio unlock on user interaction
-  const unlockAudio = async () => {
+  // 🔊 Audio & Video unlock on user / TV remote interaction
+  const unlockAudio = useCallback(async () => {
     setHasStarted(true);
     setStatus('connected');
+
+    if (videoRef.current) {
+      videoRef.current.muted = false;
+      videoRef.current.play().catch(() => {});
+    }
 
     if (roomRef.current) {
       try {
@@ -300,12 +331,31 @@ export default function ViewerTheater() {
       }
     });
 
-    if (videoRef.current) {
-      videoRef.current.play().catch(() => {});
-    }
-
     setNeedsAudioUnlock(false);
-  };
+  }, []);
+
+  // 📺 Smart TV Remote Control Handler (Haier TV, Android TV, webOS, Tizen)
+  useEffect(() => {
+    const handleTvRemoteKeyDown = (e: KeyboardEvent) => {
+      // 13: Enter/OK, 32: Space, 179: MediaPlayPause, 250: MediaPlay, 'Select', 'Enter'
+      if (
+        e.key === 'Enter' ||
+        e.key === 'Select' ||
+        e.key === ' ' ||
+        e.key === 'MediaPlayPause' ||
+        e.key === 'MediaPlay' ||
+        e.keyCode === 13 ||
+        e.keyCode === 32 ||
+        e.keyCode === 179 ||
+        e.keyCode === 250
+      ) {
+        unlockAudio();
+      }
+    };
+
+    window.addEventListener('keydown', handleTvRemoteKeyDown);
+    return () => window.removeEventListener('keydown', handleTvRemoteKeyDown);
+  }, [unlockAudio]);
 
   const toggleFullscreen = async () => {
     keepControlsAlive(5000);
@@ -511,12 +561,13 @@ export default function ViewerTheater() {
   return (
     <div
       ref={containerRef}
+      tabIndex={0}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onWheel={handleWheel}
       onClick={handleContainerClick}
-      className={`relative w-screen h-screen bg-black overflow-hidden flex items-center justify-center select-none touch-none ${
+      className={`relative w-screen h-screen bg-black overflow-hidden flex items-center justify-center select-none touch-none focus:outline-none ${
         !showControls ? 'cursor-none' : 'cursor-default'
       }`}
     >
@@ -529,8 +580,14 @@ export default function ViewerTheater() {
           autoPlay
           playsInline
           muted
-          onPlay={() => setStatus('connected')}
-          onPlaying={() => setStatus('connected')}
+          onPlay={() => {
+            setHasStarted(true);
+            setStatus('connected');
+          }}
+          onPlaying={() => {
+            setHasStarted(true);
+            setStatus('connected');
+          }}
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,
             transformOrigin: 'center center',
