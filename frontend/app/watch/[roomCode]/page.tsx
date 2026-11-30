@@ -312,7 +312,7 @@ export default function ViewerTheater() {
     setStatus('connected');
 
     if (videoRef.current) {
-      videoRef.current.muted = false;
+      videoRef.current.muted = true; // 🎯 CRITICAL: Keep video element muted! (Unmuting video causes Android TV to crash/abort playback!)
       videoRef.current.play().catch(() => {});
     }
 
@@ -580,6 +580,7 @@ export default function ViewerTheater() {
           autoPlay
           playsInline
           muted
+          controls={false}
           onPlay={() => {
             setHasStarted(true);
             setStatus('connected');
@@ -587,6 +588,11 @@ export default function ViewerTheater() {
           onPlaying={() => {
             setHasStarted(true);
             setStatus('connected');
+          }}
+          onPause={() => {
+            if (hasStarted && videoRef.current) {
+              videoRef.current.play().catch(() => {});
+            }
           }}
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,

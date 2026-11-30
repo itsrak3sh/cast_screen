@@ -299,12 +299,12 @@ function PresenterStudioContent() {
       const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       const preset = QUALITY_PRESETS[streamQuality];
 
-      // 🚀 Publish Pristine 1080p Stream (100% bandwidth dedicated to crystal-sharp text & code!)
+      // 🚀 Publish Pristine 1080p Stream (VP8: Universal Smart TV + Mobile + Laptop hardware decoding!)
       const localVideo = new LocalVideoTrack(videoTrack);
       localVideoTrackRef.current = localVideo;
 
       const videoPub = await room.localParticipant.publishTrack(localVideo, {
-        videoCodec: 'h264',
+        videoCodec: 'vp8', // 🎯 CRITICAL: VP8 has universal hardware decoding on Haier TV & Android TV!
         simulcast: false, // Single stream: 100% bitrate goes to razor-sharp full resolution!
         degradationPreference: 'maintain-resolution', // 🎯 CRITICAL: NEVER downscales, text is always 100% sharp!
         videoEncoding: {
@@ -638,22 +638,14 @@ function PresenterStudioContent() {
                 </button>
               </div>
 
-              {/* Broadcast Action Buttons */}
+              {/* Broadcast Action Button */}
               <div className="flex flex-col gap-3">
                 <button
                   onClick={startScreenCast}
-                  className="w-full py-4 px-6 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 cursor-pointer text-base"
+                  className="w-full py-4 px-6 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 cursor-pointer text-base active:scale-95"
                 >
                   <ScreenShare className="w-5 h-5" />
-                  <span>📱 Start Screen Share ({QUALITY_PRESETS[streamQuality].badge})</span>
-                </button>
-
-                <button
-                  onClick={startCameraCast}
-                  className="w-full py-3 px-6 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-semibold rounded-2xl border border-zinc-700 transition-all flex items-center justify-center gap-2 cursor-pointer text-sm"
-                >
-                  <Camera className="w-4 h-4 text-indigo-400" />
-                  <span>📷 Or Stream Camera Live</span>
+                  <span>🖥️ Start Screen Share ({QUALITY_PRESETS[streamQuality].badge})</span>
                 </button>
               </div>
             </div>
