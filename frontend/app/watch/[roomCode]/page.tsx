@@ -63,6 +63,8 @@ export default function ViewerTheater() {
   const containerRef = useRef<HTMLDivElement>(null);
   const roomRef = useRef<Room | null>(null);
   const videoPublicationRef = useRef<RemoteTrackPublication | null>(null);
+  const currentVideoTrackRef = useRef<RemoteTrack | null>(null);
+  const hasStartedRef = useRef<boolean>(false);
 
   // Gesture tracking refs
   const touchStartRef = useRef<{ x: number; y: number; panX: number; panY: number; time: number }>({
@@ -231,6 +233,7 @@ export default function ViewerTheater() {
           const room = new Room({
             adaptiveStream: false,
             dynacast: false,
+            webAudioMix: true, // 🎯 CRITICAL: Uses direct hardware audio graph on Android TV!
           });
           roomRef.current = room;
 
@@ -250,20 +253,15 @@ export default function ViewerTheater() {
 
             if (track.kind === Track.Kind.Video && videoRef.current) {
               videoPublicationRef.current = publication;
-              track.attach(videoRef.current);
-              videoRef.current.muted = true;
-              videoRef.current.setAttribute('playsinline', 'true');
-              videoRef.current.setAttribute('webkit-playsinline', 'true');
-              const playPromise = videoRef.current.play();
-              if (playPromise !== undefined) {
-                playPromise
-                  .then(() => {
-                    setHasStarted(true);
-                    setStatus('connected');
-                  })
-                  .catch((e) => {
-                    console.warn('Autoplay blocked by TV browser policy:', e);
-                  });
+              currentVideoTrackRef.current = track;
+
+              // Only attach if user already pressed Play/OK on TV remote (avoids 2s backlog buffer!)
+              if (hasStartedRef.current) {
+                track.attach(videoRef.current);
+                videoRef.current.muted = true;
+                videoRef.current.setAttribute('playsinline', 'true');
+                videoRef.current.setAttribute('webkit-playsinline', 'true');
+                videoRef.current.play().catch(() => {});
               }
               setStatus('connected');
             }
@@ -286,18 +284,13 @@ export default function ViewerTheater() {
 
                 if (pub.track.kind === Track.Kind.Video && videoRef.current) {
                   videoPublicationRef.current = pub;
-                  pub.track.attach(videoRef.current);
-                  videoRef.current.muted = true;
-                  videoRef.current.setAttribute('playsinline', 'true');
-                  videoRef.current.setAttribute('webkit-playsinline', 'true');
-                  const playPromise = videoRef.current.play();
-                  if (playPromise !== undefined) {
-                    playPromise
-                      .then(() => {
-                        setHasStarted(true);
-                        setStatus('connected');
-                      })
-                      .catch(() => {});
+                  currentVideoTrackRef.current = pub.track;
+                  if (hasStartedRef.current) {
+                    pub.track.attach(videoRef.current);
+                    videoRef.current.muted = true;
+                    videoRef.current.setAttribute('playsinline', 'true');
+                    videoRef.current.setAttribute('webkit-playsinline', 'true');
+                    videoRef.current.play().catch(() => {});
                   }
                   setStatus('connected');
                 }
@@ -326,9 +319,29 @@ export default function ViewerTheater() {
       }
     }, 2000);
 
+    // ⚡ Real-Time Live Edge Guard: Automatically snaps TV video to live edge if buffer drifts >350ms!
+    const liveEdgeInterval = setInterval(() => {
+      const v = videoRef.current;
+      if (v && v.buffered && v.buffered.length > 0) {
+        const liveEdge = v.buffered.end(v.buffered.length - 1);
+        const drift = liveEdge - v.currentTime;
+        if (drift > 0.35) {
+          try {
+            v.currentTime = liveEdge - 0.04;
+          } catch (e) {
+            v.playbackRate = 1.15;
+            setTimeout(() => {
+              if (videoRef.current) videoRef.current.playbackRate = 1.0;
+            }, 800);
+          }
+        }
+      }
+    }, 1000);
+
     return () => {
       isSubscribed = false;
       clearInterval(latencyInterval);
+      clearInterval(liveEdgeInterval);
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.srcObject = null;
@@ -346,6 +359,7 @@ export default function ViewerTheater() {
 
   // 🔊 Audio & Video unlock on user / TV remote interaction
   const unlockAudio = useCallback(async () => {
+    hasStartedRef.current = true;
     setHasStarted(true);
     setStatus('connected');
 
@@ -364,9 +378,15 @@ export default function ViewerTheater() {
       console.warn('AudioContext unlock notice:', e);
     }
 
-    // 2. Play video element (keep muted - unmuting crashes Android TV WebView!)
+    // 2. Attach video track fresh at the live edge! (Clears any 2-3s pre-buffered backlog!)
     if (videoRef.current) {
       videoRef.current.muted = true;
+      if (currentVideoTrackRef.current) {
+        try {
+          currentVideoTrackRef.current.detach();
+          currentVideoTrackRef.current.attach(videoRef.current);
+        } catch (e) {}
+      }
       videoRef.current.play().catch(() => {});
     }
 
@@ -657,13 +677,21 @@ export default function ViewerTheater() {
           className="w-full h-full object-contain will-change-transform"
         />
 
-        {/* 🔊 Dedicated Pre-Rendered Audio Element (Unlocked via TV remote click) */}
+        {/* 🔊 Dedicated Pre-Rendered Audio Element (Unlocked via TV remote click - Never use display:none!) */}
         <audio
           ref={audioRef}
           autoPlay
           playsInline
           controls={false}
-          className="hidden"
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            width: '1px',
+            height: '1px',
+            opacity: 0.001,
+            pointerEvents: 'none',
+          }}
         />
       </div>
 

@@ -37,9 +37,9 @@ const QUALITY_PRESETS: Record<
     badge: '720p Zero Lag',
     width: 1280,
     height: 720,
-    maxBitrate: 1_600_000,
-    maxFps: 30,
-    description: 'Instant response on Haier/Smart TV & weak Wi-Fi (Eliminates 2s delay)',
+    maxBitrate: 1_200_000,
+    maxFps: 24,
+    description: 'Instant response on Haier/Smart TV & weak Wi-Fi (Eliminates delay completely)',
   },
   '1080p': {
     label: '1080p Full HD (Crisp Text & Code)',
@@ -78,7 +78,7 @@ function PresenterStudioContent() {
   const [copied, setCopied] = useState(false);
   const [hasTabAudio, setHasTabAudio] = useState(false);
   const [isTabSoundMuted, setIsTabSoundMuted] = useState(false);
-  const [isMicOn, setIsMicOn] = useState(false);
+  const [isMicOn, setIsMicOn] = useState(true); // 🎯 Default to TRUE: guarantees voice & ambient audio reaches TV!
   const [statusMessage, setStatusMessage] = useState('Ready to broadcast');
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
 
@@ -208,6 +208,23 @@ function PresenterStudioContent() {
               height: { ideal: preset.height },
             },
           });
+        }
+      }
+
+      // 🎙️ If isMicOn is true, acquire microphone audio so TV always receives real-time sound!
+      if (isMicOn && !micStreamRef.current) {
+        try {
+          const micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+          micStreamRef.current = micStream;
+        } catch (micErr) {
+          console.warn('Microphone permission not granted or dismissed:', micErr);
+          setIsMicOn(false);
         }
       }
 
