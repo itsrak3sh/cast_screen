@@ -90,6 +90,11 @@ function PresenterStudioContent() {
   const localVideoTrackRef = useRef<LocalVideoTrack | null>(null);
   const localVideoPublicationRef = useRef<LocalTrackPublication | null>(null);
   const roomRef = useRef<Room | null>(null);
+  const audioMixerContextRef = useRef<AudioContext | null>(null);
+  const mixerDestinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const tabGainNodeRef = useRef<GainNode | null>(null);
+  const micGainNodeRef = useRef<GainNode | null>(null);
+  const masterAudioPubRef = useRef<LocalTrackPublication | null>(null);
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(roomCode);
@@ -105,27 +110,24 @@ function PresenterStudioContent() {
 
   // 🔊 Dynamic Tab/Computer Sound Mute/Unmute Toggle
   const toggleTabSound = () => {
+    const nextMuted = !isTabSoundMuted;
+    setIsTabSoundMuted(nextMuted);
+    if (tabGainNodeRef.current) {
+      tabGainNodeRef.current.gain.value = nextMuted ? 0.0 : 1.0;
+    }
     if (tabAudioTrackRef.current) {
-      if (isTabSoundMuted) {
-        tabAudioTrackRef.current.unmute();
-        setIsTabSoundMuted(false);
-      } else {
-        tabAudioTrackRef.current.mute();
-        setIsTabSoundMuted(true);
-      }
-    } else if (streamRef.current) {
-      const aTracks = streamRef.current.getAudioTracks();
-      if (aTracks.length > 0) {
-        aTracks[0].enabled = isTabSoundMuted;
-        setIsTabSoundMuted(!isTabSoundMuted);
-      }
+      if (nextMuted) tabAudioTrackRef.current.mute();
+      else tabAudioTrackRef.current.unmute();
     }
   };
 
   // 🎙️ Dynamic Microphone Toggle (works before AND during broadcast)
   const toggleMicrophone = async () => {
     if (isMicOn) {
-      if (micPublicationRef.current && roomRef.current) {
+      if (micGainNodeRef.current) {
+        micGainNodeRef.current.gain.value = 0.0;
+      }
+      if (micPublicationRef.current && roomRef.current && !masterAudioPubRef.current) {
         try {
           await roomRef.current.localParticipant.unpublishTrack(micPublicationRef.current.track as any);
         } catch (e) {
@@ -133,37 +135,43 @@ function PresenterStudioContent() {
         }
         micPublicationRef.current = null;
       }
-      if (micStreamRef.current) {
-        micStreamRef.current.getTracks().forEach((t) => t.stop());
-        micStreamRef.current = null;
-      }
       setIsMicOn(false);
     } else {
-      try {
-        const micStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-        micStreamRef.current = micStream;
-        const micTrack = micStream.getAudioTracks()[0];
-
-        if (isCasting && roomRef.current && roomRef.current.state === 'connected') {
-          const pub = await roomRef.current.localParticipant.publishTrack(micTrack, {
-            name: 'mic-audio',
-            source: Track.Source.Microphone,
+      if (micGainNodeRef.current) {
+        micGainNodeRef.current.gain.value = 1.0;
+      } else if (!micStreamRef.current) {
+        try {
+          const micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
           });
-          micPublicationRef.current = pub;
-        }
+          micStreamRef.current = micStream;
+          const micTrack = micStream.getAudioTracks()[0];
 
-        setIsMicOn(true);
-        setAudioNotice(null);
-      } catch (micErr) {
-        console.error('Microphone permission failed:', micErr);
-        alert('Microphone permission denied. Please allow mic access in browser settings.');
+          if (audioMixerContextRef.current && mixerDestinationRef.current && micTrack) {
+            const micSource = audioMixerContextRef.current.createMediaStreamSource(new MediaStream([micTrack]));
+            const micGain = audioMixerContextRef.current.createGain();
+            micGain.gain.value = 1.0;
+            micSource.connect(micGain);
+            micGain.connect(mixerDestinationRef.current);
+            micGainNodeRef.current = micGain;
+          } else if (isCasting && roomRef.current && roomRef.current.state === 'connected' && micTrack) {
+            const pub = await roomRef.current.localParticipant.publishTrack(micTrack, {
+              name: 'mic-audio',
+              source: Track.Source.Microphone,
+            });
+            micPublicationRef.current = pub;
+          }
+        } catch (micErr) {
+          console.error('Microphone permission failed:', micErr);
+          alert('Microphone permission denied. Please allow mic access in browser settings.');
+        }
       }
+      setIsMicOn(true);
+      setAudioNotice(null);
     }
   };
 
@@ -331,32 +339,85 @@ function PresenterStudioContent() {
       });
       localVideoPublicationRef.current = videoPub;
 
-      // Publish Tab/Screen Audio if present
-      if (tabAudioTrack) {
-        const localAudio = new LocalAudioTrack(tabAudioTrack);
-        tabAudioTrackRef.current = localAudio;
-        await room.localParticipant.publishTrack(localAudio, {
-          name: 'screen-audio',
-          source: Track.Source.ScreenShareAudio,
-        });
-        setAudioNotice(null);
-      } else if (!isMicOn) {
-        // macOS cannot capture system sound on Entire Screen - educate and offer 1-click Mic
-        setAudioNotice(
-          "Mac Note: Screen share me sound nahi mila. TV par aawaz bhejne ke liye neeche 'Turn Mic ON' dabayein, ya computer sound ke liye 'Chrome Tab' share karein."
-        );
+      // 🎛️ Unified Audio Mixer: Blends Video/Tab Sound + Teacher Voice into 1 Master Stream!
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          audioMixerContextRef.current = ctx;
+          if (ctx.state === 'suspended') {
+            await ctx.resume();
+          }
+
+          const dest = ctx.createMediaStreamDestination();
+          mixerDestinationRef.current = dest;
+          let hasAudioSource = false;
+
+          // 1. Connect Tab / Video Audio (100% volume for YouTube / video playback)
+          if (tabAudioTrack) {
+            const tabSource = ctx.createMediaStreamSource(new MediaStream([tabAudioTrack]));
+            const tabGain = ctx.createGain();
+            tabGain.gain.value = isTabSoundMuted ? 0.0 : 1.0;
+            tabSource.connect(tabGain);
+            tabGain.connect(dest);
+            tabGainNodeRef.current = tabGain;
+            hasAudioSource = true;
+          }
+
+          // 2. Connect Microphone (Teacher Voice)
+          if (isMicOn && micStreamRef.current) {
+            const micTrack = micStreamRef.current.getAudioTracks()[0];
+            if (micTrack) {
+              const micSource = ctx.createMediaStreamSource(new MediaStream([micTrack]));
+              const micGain = ctx.createGain();
+              micGain.gain.value = 1.0;
+              micSource.connect(micGain);
+              micGain.connect(dest);
+              micGainNodeRef.current = micGain;
+              hasAudioSource = true;
+            }
+          }
+
+          if (hasAudioSource) {
+            const masterTrack = dest.stream.getAudioTracks()[0];
+            if (masterTrack) {
+              const localAudio = new LocalAudioTrack(masterTrack);
+              const pub = await room.localParticipant.publishTrack(localAudio, {
+                name: 'master-audio',
+                source: Track.Source.Microphone,
+                dtx: false,
+              });
+              masterAudioPubRef.current = pub;
+            }
+          }
+        }
+      } catch (mixErr) {
+        console.warn('Audio mixer setup error, falling back:', mixErr);
+        if (tabAudioTrack) {
+          const localAudio = new LocalAudioTrack(tabAudioTrack);
+          tabAudioTrackRef.current = localAudio;
+          await room.localParticipant.publishTrack(localAudio, {
+            name: 'screen-audio',
+            source: Track.Source.ScreenShareAudio,
+          });
+        }
+        if (isMicOn && micStreamRef.current) {
+          const micTrack = micStreamRef.current.getAudioTracks()[0];
+          if (micTrack) {
+            const pub = await room.localParticipant.publishTrack(micTrack, {
+              name: 'mic-audio',
+              source: Track.Source.Microphone,
+            });
+            micPublicationRef.current = pub;
+          }
+        }
       }
 
-      // Publish Mic if turned on
-      if (isMicOn && micStreamRef.current) {
-        const micTrack = micStreamRef.current.getAudioTracks()[0];
-        if (micTrack) {
-          const pub = await room.localParticipant.publishTrack(micTrack, {
-            name: 'mic-audio',
-            source: Track.Source.Microphone,
-          });
-          micPublicationRef.current = pub;
-        }
+      if (!tabAudioTrack) {
+        setAudioNotice(
+          "Mac Tips: YouTube ya kisi bhi video ki internal aawaz TV par bhejne ke liye Screen Share popup me 'Chrome Tab' chunein aur 'Also share tab audio' check karein. Entire Screen me Mac system sound allow nahi karta."
+        );
+      } else {
         setAudioNotice(null);
       }
 
@@ -413,6 +474,14 @@ function PresenterStudioContent() {
       micStreamRef.current.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
     }
+    if (audioMixerContextRef.current) {
+      audioMixerContextRef.current.close().catch(() => {});
+      audioMixerContextRef.current = null;
+    }
+    mixerDestinationRef.current = null;
+    tabGainNodeRef.current = null;
+    micGainNodeRef.current = null;
+    masterAudioPubRef.current = null;
     tabAudioTrackRef.current = null;
     micPublicationRef.current = null;
     localVideoTrackRef.current = null;

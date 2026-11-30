@@ -65,6 +65,7 @@ export default function ViewerTheater() {
   const videoPublicationRef = useRef<RemoteTrackPublication | null>(null);
   const currentVideoTrackRef = useRef<RemoteTrack | null>(null);
   const hasStartedRef = useRef<boolean>(false);
+  const attachedAudioElementsRef = useRef<HTMLAudioElement[]>([]);
 
   // Gesture tracking refs
   const touchStartRef = useRef<{ x: number; y: number; panX: number; panY: number; time: number }>({
@@ -168,7 +169,7 @@ export default function ViewerTheater() {
     }
   }, [applyZeroDelay]);
 
-  // 🔊 Attach remote audio tracks reliably to dedicated pre-rendered audio element
+  // 🔊 Attach remote audio tracks reliably without overwriting multiple tracks
   const attachAudioTrack = useCallback((track: RemoteTrack) => {
     setHasAudioTrack(true);
 
@@ -177,20 +178,30 @@ export default function ViewerTheater() {
       applyZeroDelay((track as any).receiver);
     } catch (e) {}
 
-    if (audioRef.current) {
-      try {
-        track.attach(audioRef.current);
-        audioRef.current.muted = isAudioMutedRef.current;
-        const playPromise = audioRef.current.play();
-        if (playPromise !== undefined) {
-          playPromise.catch((err) => {
-            console.warn('Audio play blocked by browser policy:', err);
-            setNeedsAudioUnlock(true);
-          });
-        }
-      } catch (err) {
-        console.warn('Failed to attach audio track to audioRef:', err);
+    try {
+      const audioEl = track.attach() as HTMLAudioElement;
+      audioEl.autoplay = true;
+      audioEl.muted = isAudioMutedRef.current;
+      audioEl.setAttribute('playsinline', 'true');
+      audioEl.style.position = 'fixed';
+      audioEl.style.top = '0';
+      audioEl.style.left = '0';
+      audioEl.style.width = '1px';
+      audioEl.style.height = '1px';
+      audioEl.style.opacity = '0.001';
+      audioEl.style.pointerEvents = 'none';
+      document.body.appendChild(audioEl);
+      attachedAudioElementsRef.current.push(audioEl);
+
+      const playPromise = audioEl.play();
+      if (playPromise !== undefined) {
+        playPromise.catch((err) => {
+          console.warn('Audio play blocked by browser policy:', err);
+          setNeedsAudioUnlock(true);
+        });
       }
+    } catch (err) {
+      console.warn('Failed to attach audio track:', err);
     }
   }, [applyZeroDelay]);
 
@@ -342,6 +353,11 @@ export default function ViewerTheater() {
       isSubscribed = false;
       clearInterval(latencyInterval);
       clearInterval(liveEdgeInterval);
+      attachedAudioElementsRef.current.forEach((el) => {
+        el.pause();
+        el.remove();
+      });
+      attachedAudioElementsRef.current = [];
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.srcObject = null;
@@ -390,11 +406,17 @@ export default function ViewerTheater() {
       videoRef.current.play().catch(() => {});
     }
 
-    // 3. Play dedicated audio element
+    // 3. Play dedicated audio elements
     if (audioRef.current) {
       audioRef.current.muted = isAudioMutedRef.current;
       audioRef.current.play().catch((e) => console.warn('Audio element play notice:', e));
     }
+    attachedAudioElementsRef.current.forEach((el) => {
+      el.muted = isAudioMutedRef.current;
+      if (!isAudioMutedRef.current) {
+        el.play().catch((e) => console.warn('Attached audio play notice:', e));
+      }
+    });
 
     // 4. LiveKit room.startAudio() & enforce zero latency
     if (roomRef.current) {
@@ -465,6 +487,10 @@ export default function ViewerTheater() {
       audioRef.current.muted = newMuted;
       if (!newMuted) audioRef.current.play().catch(() => {});
     }
+    attachedAudioElementsRef.current.forEach((el) => {
+      el.muted = newMuted;
+      if (!newMuted) el.play().catch(() => {});
+    });
   };
 
   // 🔍 Calculate boundary clamping for smooth panning
